@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { PlanTaskRequest } from "@shared/types";
 import { api, ApiRequestError } from "../../api/client";
 import { AgentCard } from "../components/AgentCard";
+import { ClarifyQuestionsPanel } from "../components/ClarifyQuestionsPanel";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { PlanSummary } from "../components/PlanSummary";
 import { useCurrentTask } from "../context/CurrentTaskContext";
@@ -11,6 +12,11 @@ import { useIsPaying } from "../hooks/usePayment";
 import { taskQueryKey, useTask } from "../hooks/useTask";
 import { useWallet } from "../../hooks/useWallet";
 import { formatUsdcPrice, parseUsdcInput } from "../../lib/format";
+import {
+  analyzePromptClarity,
+  applyClarifications,
+  type ClarifyAnswers,
+} from "../lib/promptClarifier";
 
 const FIELD_CLASS = "mt-1 w-full rounded border border-slate-700 bg-slate-900 p-3";
 
@@ -23,6 +29,10 @@ function planErrorText(error: Error): string {
     }
   }
   return error instanceof ApiRequestError ? `${error.message} (${error.code})` : error.message;
+}
+
+function promptKey(description: string, criteria: string): string {
+  return `${description.trim()}\n---\n${criteria.trim()}`;
 }
 
 export function MarketplaceCreateTask() {
@@ -47,6 +57,9 @@ export function MarketplaceCreateTask() {
     : null;
   const isFinalListAccepted = currentPlan !== null && acceptedPlan === currentPlan;
   const [formError, setFormError] = useState<string | null>(null);
+  const [showClarify, setShowClarify] = useState(false);
+  const [clarifyHandledKey, setClarifyHandledKey] = useState<string | null>(null);
+  const [clarifyAnswers, setClarifyAnswers] = useState<ClarifyAnswers>({});
 
   const plan = useMutation({
     mutationFn: (request: PlanTaskRequest) => api.planTask(request),
@@ -60,27 +73,81 @@ export function MarketplaceCreateTask() {
     ?.reduce((total, agent) => total + BigInt(agent.priceUsdc), 0n)
     .toString();
 
+  const clarity = analyzePromptClarity(description, criteria);
+
+  function resetClarifyIfPromptChanged(nextDescription: string, nextCriteria: string) {
+    const nextKey = promptKey(nextDescription, nextCriteria);
+    if (clarifyHandledKey && clarifyHandledKey !== nextKey) {
+      setClarifyHandledKey(null);
+    }
+    if (showClarify) setClarifyAnswers({});
+  }
+
+  function submitPlan(nextDescription: string, nextCriteria: string, confirmed: boolean) {
+    const budgetUsdc = parseUsdcInput(budget);
+    if (!wallet.address) return setFormError("Connect your wallet first.");
+    if (!nextDescription.trim()) return setFormError("Describe your task.");
+    if (!budgetUsdc) {
+      return setFormError("Enter a budget above 0, with up to 6 decimals. Example: 6 or 6.5");
+    }
+    if (!nextCriteria.trim()) return setFormError("Add at least one acceptance criterion.");
+    if (!confirmed) return setFormError("Tick the box to confirm how the work will be judged.");
+
+    plan.mutate({
+      clientWallet: wallet.address,
+      description: nextDescription.trim(),
+      budgetUsdc,
+      acceptanceCriteria: nextCriteria.trim(),
+    });
+  }
+
+  function maybeAskClarifyingQuestions(): boolean {
+    const key = promptKey(description, criteria);
+    if (clarity.needsClarification && clarifyHandledKey !== key) {
+      setShowClarify(true);
+      return true;
+    }
+    return false;
+  }
+
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (plan.isPending || isPaying) return;
     plan.reset();
     setFormError(null);
 
-    const budgetUsdc = parseUsdcInput(budget);
-    if (!wallet.address) return setFormError("Connect your wallet first.");
     if (!description.trim()) return setFormError("Describe your task.");
-    if (!budgetUsdc) {
-      return setFormError("Enter a budget above 0, with up to 6 decimals. Example: 6 or 6.5");
-    }
-    if (!criteria.trim()) return setFormError("Add at least one acceptance criterion.");
-    if (!isConfirmed) return setFormError("Tick the box to confirm how the work will be judged.");
+    if (maybeAskClarifyingQuestions()) return;
 
-    plan.mutate({
-      clientWallet: wallet.address,
-      description: description.trim(),
-      budgetUsdc,
-      acceptanceCriteria: criteria.trim(),
-    });
+    submitPlan(description, criteria, isConfirmed);
+  }
+
+  function onApplyClarifications() {
+    if (plan.isPending || isPaying) return;
+    plan.reset();
+    setFormError(null);
+
+    const enriched = applyClarifications(description, criteria, clarifyAnswers);
+    setDescription(enriched.description);
+    setCriteria(enriched.acceptanceCriteria);
+    setClarifyHandledKey(promptKey(enriched.description, enriched.acceptanceCriteria));
+    setShowClarify(false);
+    submitPlan(enriched.description, enriched.acceptanceCriteria, isConfirmed);
+  }
+
+  function onSkipClarifications() {
+    if (plan.isPending || isPaying) return;
+    plan.reset();
+    setFormError(null);
+    setClarifyHandledKey(promptKey(description, criteria));
+    setShowClarify(false);
+    submitPlan(description, criteria, isConfirmed);
+  }
+
+  function onCheckPromptClarity() {
+    if (!description.trim()) return setFormError("Describe your task.");
+    setFormError(null);
+    setShowClarify(true);
   }
 
   const errorText = formError ?? (plan.error ? planErrorText(plan.error) : null);
@@ -108,7 +175,11 @@ export function MarketplaceCreateTask() {
               className={FIELD_CLASS}
               rows={3}
               value={description}
-              onChange={(event) => setDescription(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                setDescription(next);
+                resetClarifyIfPromptChanged(next, criteria);
+              }}
             />
           </label>
           <label className="block text-sm">
@@ -136,9 +207,11 @@ export function MarketplaceCreateTask() {
               }
               value={criteria}
               onChange={(event) => {
-                setCriteria(event.target.value);
+                const next = event.target.value;
+                setCriteria(next);
                 // The client must confirm the list again after changing it.
                 setIsConfirmed(false);
+                resetClarifyIfPromptChanged(description, next);
               }}
             />
           </label>
@@ -151,12 +224,32 @@ export function MarketplaceCreateTask() {
             />
             Your work will be judged only by this list
           </label>
-          <button
-            className="rounded bg-cyan-500 px-4 py-2 font-medium text-slate-950"
-            type="submit"
-          >
-            {plan.isPending ? "Planning…" : "Plan task"}
-          </button>
+          {showClarify ? (
+            <ClarifyQuestionsPanel
+              questions={clarity.questions}
+              answers={clarifyAnswers}
+              onAnswerChange={(id, value) =>
+                setClarifyAnswers((current) => ({ ...current, [id]: value }))
+              }
+              onApply={onApplyClarifications}
+              onSkip={onSkipClarifications}
+            />
+          ) : null}
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              className="rounded bg-cyan-500 px-4 py-2 font-medium text-slate-950"
+              type="submit"
+            >
+              {plan.isPending ? "Planning…" : "Plan task"}
+            </button>
+            <button
+              type="button"
+              className="text-sm text-slate-400 underline"
+              onClick={onCheckPromptClarity}
+            >
+              Check prompt clarity
+            </button>
+          </div>
         </fieldset>
         {errorText ? <ErrorMessage>{errorText}</ErrorMessage> : null}
         <p className="text-xs text-slate-400">
