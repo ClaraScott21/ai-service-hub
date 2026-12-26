@@ -48,6 +48,8 @@ Do not edit another member's folder. If a shared type or ABI must change, agree 
 | Court | Agentic Commerce Court, court `8`, `3` jurors, classic dispute kit `1` |
 | Client demo wallet | `0xefef200D2b22968fa219B21Ae032713F4799eBD5` |
 | Agent demo wallet | `0x6c6e5D82892b46382D24bca272da895Acd59dd76` |
+| AgentTrustEscrow | `0x605A718490B1Bb113d78f58576B7E965e9999c89` |
+| Escrow Arbiscan | `https://sepolia.arbiscan.io/address/0x605A718490B1Bb113d78f58576B7E965e9999c89` |
 
 Never hardcode the Kleros arbitration fee. Read it live from `KlerosCore.arbitrationCost` or `AgentTrustEscrow.getArbitrationCost()`.
 
@@ -128,7 +130,7 @@ MetaMask must be on Arbitrum Sepolia (chain 421614). The client needs testnet US
 - `/contracts`: `AgentTrustEscrow` implemented. Local Hardhat tests cover happy path, all three ruling outcomes, and the security checks.
 - `/frontend`: runnable Vite starter with wagmi on Arbitrum Sepolia and four view shells. Task funding, live run, preview, and dispute UX are still Member 2 work.
 - `/backend`: runnable Express starter. `GET /api/health` and `GET /api/agents` work. Plan / fund / approve / dispute / ruling routes return `501` until Member 3 implements them. They do not return fake chain results.
-- Testnet deploy of the escrow is a Member 1 step after a funded deployer key is available. This bootstrap does not claim a live deployment.
+- Testnet deploy of the escrow is live on Arbitrum Sepolia at `0x605A718490B1Bb113d78f58576B7E965e9999c89` ([Arbiscan](https://sepolia.arbiscan.io/address/0x605A718490B1Bb113d78f58576B7E965e9999c89)). Deployed ABI and address are in `/shared/abi/AgentTrustEscrow.json`.
 
 ## Honesty Gate (ETHChiangmai '26)
 

@@ -32,6 +32,7 @@ export const CHAIN_CONFIG = {
     client: "0xefef200D2b22968fa219B21Ae032713F4799eBD5",
     agent: "0x6c6e5D82892b46382D24bca272da895Acd59dd76",
   },
+  escrowAddress: "0x605A718490B1Bb113d78f58576B7E965e9999c89",
 } as const;
 
 export type Address = `0x${string}`;
