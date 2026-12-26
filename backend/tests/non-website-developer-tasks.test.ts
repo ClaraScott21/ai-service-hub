@@ -6,7 +6,7 @@ import path from "path";
 import { after, before, describe, it } from "node:test";
 import { TaskStatus } from "../../shared/types";
 import { verifyDeveloperDeliverablesOnDisk } from "../src/agents/testing";
-import { GENERATED_ROOT } from "../src/config";
+import { GENERATED_ROOT, getPublicBaseUrl } from "../src/config";
 import { getOrchestratorSystemPrompt } from "../src/orchestrator";
 import { writeTaskFile } from "../src/paths";
 import { setLlmClientForTests } from "../src/services/llm";
@@ -80,7 +80,7 @@ async function registerSeoAgent(
     body: JSON.stringify({
       name: "SEO & Copy Agent",
       description: "Generates SEO metadata, hero headlines, and feature copy.",
-      category: "frontend",
+      category: "marketing",
       capabilities: ["seo", "copywriting", "metadata"],
       priceUsdc: "500000",
       walletAddress: DEV_WALLET,
@@ -171,6 +171,7 @@ describe("non-website developer-agent tasks", () => {
       const developerId = await registerSeoAgent(server, webhook.endpointUrl);
       const taskId = await planAndFundSeoTask(server, developerId);
       const submitted = await waitForStatus(server.request, taskId, "submitted");
+      const previewUrl = `${getPublicBaseUrl()}/preview/${taskId}/`;
 
       assert.equal(submitted.status, "submitted");
       assert.equal(
@@ -179,6 +180,20 @@ describe("non-website developer-agent tasks", () => {
           submitted.selectedAgents.includes("backend_agent"),
         false
       );
+      assert.ok(submitted.deliverables.length > 0);
+      assert.equal(
+        submitted.deliverables.every(
+          (item: { verified: boolean; previewUrl?: string }) =>
+            item.verified === true && item.previewUrl === previewUrl
+        ),
+        true
+      );
+      const previewable = submitted.deliverables.find(
+        (item: { type: string; verified: boolean; previewUrl?: string }) =>
+          item.verified && item.previewUrl
+      );
+      assert.ok(previewable);
+      assert.equal(previewable.previewUrl, previewUrl);
       assert.equal(fs.existsSync(path.join(GENERATED_ROOT, taskId, "index.html")), false);
       assert.equal(
         fs.readFileSync(path.join(GENERATED_ROOT, taskId, "marketing-copy.md"), "utf8"),

@@ -19,7 +19,7 @@ export function ResultPreview() {
               <ErrorMessage>This task failed, so there is no finished work to review.</ErrorMessage>
             ) : null}
             <div className="space-y-2">
-              <h3 className="text-lg font-semibold">Delivered website</h3>
+              <h3 className="text-lg font-semibold">Delivered work</h3>
               <StorePreview task={task} />
             </div>
             <div className="space-y-2">

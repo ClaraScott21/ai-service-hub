@@ -173,12 +173,14 @@ describe("developer portal agent jobs, edit, and delete", () => {
       body: JSON.stringify({
         name: "Copy Agent Plus",
         priceUsdc: "750000",
+        category: "writing",
         ...auth,
       }),
     });
     assert.equal(patched.status, 200);
     assert.equal(patched.body.agent.name, "Copy Agent Plus");
     assert.equal(patched.body.agent.priceUsdc, "750000");
+    assert.equal(patched.body.agent.category, "writing");
     assert.equal(patched.body.agent.walletAddress, owner.address);
 
     const stored = readStoredAgents().find((agent) => agent.profile.id === agentId);

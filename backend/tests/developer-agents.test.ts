@@ -122,6 +122,33 @@ describe("developer agent registration and webhooks", () => {
     }
   });
 
+  it("registers a developer agent with a non-website category", async () => {
+    installMocks();
+    const webhook = await startWebhookServer(() => ({
+      body: { status: "completed", summary: "unused" },
+    }));
+
+    try {
+      const created = await registerAgent(server, webhook.endpointUrl, {
+        name: "Research Agent",
+        description: "Produces sourced research briefs for the client.",
+        category: "research",
+        capabilities: ["research", "briefs"],
+      });
+      assert.equal(created.status, 201);
+      assert.equal(created.body.agent.category, "research");
+
+      const listed = await server.request("/api/agents");
+      const registered = listed.body.agents.find(
+        (agent: { id: string }) => agent.id === created.body.agent.id
+      );
+      assert.ok(registered);
+      assert.equal(registered.category, "research");
+    } finally {
+      await webhook.close();
+    }
+  });
+
   it("rejects invalid registration payloads", async () => {
     installMocks();
 
@@ -154,6 +181,19 @@ describe("developer agent registration and webhooks", () => {
     });
     assert.equal(privateIp.status, 400);
     assert.equal(privateIp.body.code, "INVALID_ENDPOINT_URL");
+
+    const invalidCategory = await server.request("/api/agents", {
+      method: "POST",
+      body: JSON.stringify(
+        registrationBody("http://127.0.0.1:9/agent", { category: "orchestrator", name: "Bad Category" })
+      ),
+    });
+    assert.equal(invalidCategory.status, 400);
+    assert.equal(invalidCategory.body.code, "INVALID_REQUEST");
+    assert.match(
+      invalidCategory.body.error,
+      /category must be frontend, design, backend, testing, marketing, research, security, data, writing, or other/
+    );
   });
 
   it("lets the Orchestrator select a registered developer agent", async () => {

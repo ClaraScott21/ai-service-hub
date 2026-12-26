@@ -180,7 +180,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
     const verifiedDeliverables = [...task.deliverables, deliverable].map((item) => ({
       ...item,
       verified: true,
-      previewUrl: item.previewUrl || previewUri,
+      previewUrl: previewUri,
     }));
 
     task = taskStore.set({
