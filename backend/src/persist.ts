@@ -148,3 +148,17 @@ export async function restoreDeliverableFile(taskId: string, relativePath: strin
   fs.writeFileSync(destination, content);
   return destination;
 }
+
+export async function restoreTaskDeliverableFiles(taskId: string): Promise<void> {
+  if (!isDatabaseEnabled()) return;
+  const rows = await sql<{ path: string; content: Buffer | Uint8Array }>(
+    "select path, content from deliverable_files where task_id = $1",
+    [taskId],
+  );
+  for (const row of rows) {
+    const destination = path.join(GENERATED_ROOT, taskId, row.path);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    const content = Buffer.isBuffer(row.content) ? row.content : Buffer.from(row.content);
+    fs.writeFileSync(destination, content);
+  }
+}

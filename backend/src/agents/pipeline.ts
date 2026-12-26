@@ -42,10 +42,11 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
 
   try {
     task = taskStore.set({ ...task, status: TaskStatus.Running });
+    const starterAgent = selected.find((agentId) => agentId !== "testing_agent") || "testing_agent";
     recordMessage({
       taskId,
       fromAgent: "orchestrator",
-      toAgent: "frontend_agent",
+      toAgent: starterAgent,
       action: "execute_task",
       requirements: { description: task.description },
       budgetUsdc: task.quotedPriceUsdc,
@@ -175,11 +176,12 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
       });
     }
 
+    const previewUri = `${getPublicBaseUrl()}/preview/${taskId}/`;
     const verifiedDeliverables = [...task.deliverables, deliverable].map((item) => ({
       ...item,
       verified: true,
+      previewUrl: item.previewUrl || previewUri,
     }));
-    const previewUri = `${getPublicBaseUrl()}/preview/${taskId}/`;
 
     task = taskStore.set({
       ...updateSubtask(task, "testing_agent", SubtaskStatus.Completed, deliverable),

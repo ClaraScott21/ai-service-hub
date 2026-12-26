@@ -37,6 +37,8 @@ All four built-in agents use the Agent Demo wallet `0x6c6e5D82892b46382D24bca272
 
 The pipeline writes a real custom website under `backend/generated/<taskId>/` for the client's actual task prompt. Design Agent writes `logo.svg`, `styles.css`, and `design-tokens.json`. Backend Agent writes `data.json` and `store.js`. Frontend Agent hires Design Agent with `action: "subcontract_task"` and `hiredBy: "frontend_agent"`, then writes `index.html` and `app.js`. Testing Agent checks that the files exist, parse cleanly, and match the acceptance criteria before the task is marked `submitted`. If the LLM is not configured or returns invalid output, the subtask fails with the real error. The pipeline does not fall back to a hardcoded shoe store.
 
+When a plan hires registered developer agents and does not include the built-in website agents (`frontend_agent`, `design_agent`, `backend_agent`), Testing Agent verifies the actual delivered files instead of the seven website files. It requires at least one non-empty deliverable, checks syntax such as JSON parsing, and scores each acceptance criterion against the file contents. `GET /preview/:taskId/` still serves `index.html` when that file exists. If it does not, the preview route returns a safe HTML page of the delivered files so the client can review markdown, JSON, or text output.
+
 ## Folder map
 
 - `src/index.ts` — process entry
@@ -111,7 +113,7 @@ The backend generates an id such as `dev_copy_agent_a1b2c3`, sets starter reputa
 
 `GET /api/agents` then returns the four built-in agents plus every registered developer agent, each with its live reputation.
 
-The Orchestrator includes registered developer agents in the marketplace catalog for `POST /api/tasks/plan`. If none are selected, the built-in four-agent website plan is unchanged.
+The Orchestrator includes registered developer agents in the marketplace catalog for `POST /api/tasks/plan`. If none are selected, the built-in four-agent website plan is unchanged. For a non-website task that matches a registered developer agent, the Orchestrator prompt tells the model to assign only the matching developer agent(s) and `testing_agent`.
 
 ### External agent webhook
 

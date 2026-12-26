@@ -59,7 +59,7 @@ const BASE_AGENTS: Omit<AgentProfile, "reputation" | "status">[] = [
   {
     id: "testing_agent",
     name: "Testing Agent",
-    description: "Checks that the generated website files exist, parse cleanly, and match the acceptance criteria.",
+    description: "Checks that generated website files or developer-agent deliverables exist, parse cleanly, and match the acceptance criteria.",
     category: AgentCategory.Testing,
     capabilities: ["verification", "preview", "acceptance-criteria"],
     priceUsdc: "1000000",

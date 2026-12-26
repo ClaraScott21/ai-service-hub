@@ -4,7 +4,9 @@ import type { Deliverable } from "../../../shared/types";
 import { getPublicBaseUrl } from "../config";
 import { resolveSafeTaskPath, writeTaskFile } from "../paths";
 import { splitAcceptanceCriteria } from "../orchestrator";
+import { taskIncludesWebsiteAgents } from "./deliverable-files";
 import { recordMessage } from "./messages";
+import { verifyDeveloperDeliverablesOnDisk } from "./non-website-verify";
 import {
   SITE_FILES,
   extractLocalAssetRefs,
@@ -20,6 +22,8 @@ import {
   requireTask,
   taskText,
 } from "./site-validate";
+
+export { verifyDeveloperDeliverablesOnDisk } from "./non-website-verify";
 
 const REQUIRED_FILES = [
   SITE_FILES.index,
@@ -312,6 +316,7 @@ export async function runTestingAgent(taskId: string): Promise<{
   report: VerificationReport;
 }> {
   const task = requireTask(taskId);
+  const websiteTask = taskIncludesWebsiteAgents(task.selectedAgents);
 
   recordMessage({
     taskId,
@@ -319,20 +324,28 @@ export async function runTestingAgent(taskId: string): Promise<{
     toAgent: "testing_agent",
     action: "execute_task",
     requirements: {
-      description: "Verify generated website files, syntax, and acceptance criteria",
+      description: websiteTask
+        ? "Verify generated website files, syntax, and acceptance criteria"
+        : "Verify developer-agent deliverable files, syntax, and acceptance criteria",
       acceptanceCriteria: task.acceptanceCriteria,
     },
     status: "running",
   });
 
-  const report = verifyGeneratedSiteOnDisk(taskId);
+  const report = websiteTask
+    ? verifyGeneratedSiteOnDisk(taskId)
+    : await verifyDeveloperDeliverablesOnDisk(taskId);
   const deliverable: Deliverable = {
     type: "test-report",
     location: `generated/${taskId}/test-report.json`,
     previewUrl: `${getPublicBaseUrl()}/preview/${taskId}/`,
     summary: report.passed
-      ? "Testing Agent verified that the generated website files exist, parse cleanly, and match the acceptance criteria."
-      : "Testing Agent found missing files, syntax errors, or acceptance-criteria failures.",
+      ? websiteTask
+        ? "Testing Agent verified that the generated website files exist, parse cleanly, and match the acceptance criteria."
+        : "Testing Agent verified that the delivered files exist, parse cleanly, and match the acceptance criteria."
+      : websiteTask
+        ? "Testing Agent found missing files, syntax errors, or acceptance-criteria failures."
+        : "Testing Agent found missing deliverable files, syntax errors, or acceptance-criteria failures.",
     verified: report.passed,
   };
 

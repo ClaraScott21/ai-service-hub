@@ -2,6 +2,7 @@ import type { LlmClient } from "../src/services/llm";
 import { DESIGN_AGENT_SYSTEM_PROMPT } from "../src/agents/design";
 import { BACKEND_AGENT_SYSTEM_PROMPT } from "../src/agents/backend-agent";
 import { FRONTEND_AGENT_SYSTEM_PROMPT } from "../src/agents/frontend";
+import { TESTING_AGENT_VERIFY_SYSTEM_PROMPT } from "../src/agents/non-website-verify";
 
 export interface MockSiteTheme {
   kind: "coffee" | "photo" | "shoe" | "generic";
@@ -339,8 +340,46 @@ function frontendPayload(theme: MockSiteTheme) {
   return { indexHtml, appJs };
 }
 
+function testingAgentResponse(user: string): unknown {
+  const parsed = parseUser(user);
+  const criteria = Array.isArray(parsed.acceptanceCriteria)
+    ? parsed.acceptanceCriteria.filter((item): item is string => typeof item === "string")
+    : [];
+  const files = Array.isArray(parsed.files) ? parsed.files : [];
+  const corpus = files
+    .map((file) => {
+      if (!file || typeof file !== "object") return "";
+      const row = file as { path?: unknown; content?: unknown };
+      return `${typeof row.path === "string" ? row.path : ""}\n${typeof row.content === "string" ? row.content : ""}`;
+    })
+    .join("\n")
+    .toLowerCase();
+
+  return {
+    criteria: criteria.map((criterion) => {
+      const terms = criterion
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .split(/\s+/)
+        .filter((word) => word.length >= 3);
+      const matched = terms.filter((term) => corpus.includes(term));
+      const ok = corpus.trim().length > 0 && (terms.length === 0 || matched.length > 0);
+      return {
+        criterion,
+        ok,
+        detail: ok
+          ? `Mock Testing Agent matched delivered files for: ${criterion}`
+          : `Mock Testing Agent found no matching evidence for: ${criterion}`,
+      };
+    }),
+  };
+}
+
 export function siteLlmResponse(system: string, user: string, plan: unknown): unknown {
   if (system.includes("AgentTrust Orchestrator")) return plan;
+  if (system === TESTING_AGENT_VERIFY_SYSTEM_PROMPT || system.includes("AgentTrust Testing Agent")) {
+    return testingAgentResponse(user);
+  }
   const theme = themeForPrompt(user);
   if (system === DESIGN_AGENT_SYSTEM_PROMPT || system.includes("AgentTrust Design Agent")) {
     return designPayload(theme);
