@@ -5,11 +5,20 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { CHAIN_CONFIG } from "../../shared/types";
 
-const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+function findBackendRoot(): string {
+  const cwd = process.cwd();
+  if (fs.existsSync(path.join(cwd, "backend", "src"))) return path.join(cwd, "backend");
+  if (fs.existsSync(path.join(cwd, "src"))) return cwd;
+  try {
+    return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  } catch {
+    return path.join(cwd, "backend");
+  }
+}
 
-dotenv.config({ path: path.resolve(MODULE_DIR, "../.env") });
+export const BACKEND_ROOT = findBackendRoot();
 
-export const BACKEND_ROOT = path.resolve(MODULE_DIR, "..");
+dotenv.config({ path: path.resolve(BACKEND_ROOT, ".env") });
 
 function resolveWritableRoot(preferred: string, tmpName: string): string {
   try {
