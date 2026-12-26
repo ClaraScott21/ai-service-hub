@@ -280,7 +280,7 @@ tasksRouter.post(
         raisedBy: payload.raisedBy,
         evidenceUri,
         status: DisputeStatus.Open,
-        klerosCaseUrl: `${CHAIN_CONFIG.klerosCourtUrl}/cases/${onChain.disputeId}`,
+        klerosCaseUrl: `${CHAIN_CONFIG.klerosCourtUrl}/#/cases/${onChain.disputeId}`,
         createdAt: new Date().toISOString(),
       },
     });
