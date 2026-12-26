@@ -57,10 +57,9 @@ async function callClaude(system: string, user: string): Promise<unknown> {
   });
 
   if (!response.ok) {
-    const details = await response.text();
+    await response.text();
     throw new HttpError(502, "LLM_REQUEST_FAILED", "Claude API request failed", {
       status: response.status,
-      details: details.slice(0, 500),
     });
   }
 
@@ -98,10 +97,9 @@ async function callGrok(system: string, user: string): Promise<unknown> {
   });
 
   if (!response.ok) {
-    const details = await response.text();
+    await response.text();
     throw new HttpError(502, "LLM_REQUEST_FAILED", "Grok API request failed", {
       status: response.status,
-      details: details.slice(0, 500),
     });
   }
 
@@ -176,10 +174,9 @@ async function callGemini(system: string, user: string): Promise<unknown> {
   );
 
   if (!response.ok) {
-    const details = await response.text();
+    await response.text();
     throw new HttpError(502, "LLM_REQUEST_FAILED", "Gemini API request failed", {
       status: response.status,
-      details: details.slice(0, 500),
     });
   }
 

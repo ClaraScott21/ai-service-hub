@@ -168,6 +168,9 @@ export function MarketplaceCreateTask() {
       {currentTask.isLoading ? (
         <p className="text-sm text-slate-400">Loading your current task…</p>
       ) : null}
+      {taskId && !wallet.address ? (
+        <p className="text-sm text-slate-400">Connect your wallet to load the current task.</p>
+      ) : null}
       {taskId && currentTask.error ? (
         <div className="space-y-2">
           <ErrorMessage>{`Could not load the current task. ${currentTask.error.message}`}</ErrorMessage>

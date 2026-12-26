@@ -68,7 +68,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  getTask: (taskId: string) => request<GetTaskResponse>(`/api/tasks/${taskId}`),
+  getTask: (taskId: string, clientWallet: string) =>
+    request<GetTaskResponse>(
+      `/api/tasks/${taskId}?clientWallet=${encodeURIComponent(clientWallet)}`
+    ),
   approveTask: (taskId: string, payload: ApproveTaskRequest) =>
     request<ApproveTaskResponse>(`/api/tasks/${taskId}/approve`, {
       method: "POST",

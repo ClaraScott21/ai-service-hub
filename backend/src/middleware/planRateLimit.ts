@@ -1,5 +1,10 @@
 import type { NextFunction, Request, Response } from "express";
-import { getPlanRateLimitMax, getPlanRateLimitWindowMs } from "../config";
+import {
+  getConfirmFundedRateLimitMax,
+  getPlanRateLimitGlobalMax,
+  getPlanRateLimitMax,
+  getPlanRateLimitWindowMs,
+} from "../config";
 import { HttpError, sendError } from "../errors";
 
 interface RateBucket {
@@ -13,37 +18,63 @@ function clientKey(req: Request): string {
   return req.ip || req.socket.remoteAddress || "unknown";
 }
 
+function hit(key: string, max: number, windowMs: number, now: number): { limited: boolean; retryAfterSec: number } {
+  let bucket = buckets.get(key);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = { count: 0, resetAt: now + windowMs };
+    buckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  if (bucket.count > max) {
+    return { limited: true, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)) };
+  }
+  return { limited: false, retryAfterSec: 0 };
+}
+
+function reject(res: Response, retryAfterSec: number, max: number, windowMs: number, message: string): void {
+  sendError(
+    res,
+    new HttpError(
+      429,
+      "RATE_LIMITED",
+      `${message} Retry after ${retryAfterSec} seconds.`,
+      { retryAfterSec, max, windowMs },
+      { "Retry-After": String(retryAfterSec) }
+    )
+  );
+}
+
 export function resetPlanRateLimitForTests(): void {
   buckets.clear();
 }
 
 export function planRateLimit(req: Request, res: Response, next: NextFunction): void {
-  const max = getPlanRateLimitMax();
   const windowMs = getPlanRateLimitWindowMs();
   const now = Date.now();
-  const key = clientKey(req);
-  let bucket = buckets.get(key);
-
-  if (!bucket || now >= bucket.resetAt) {
-    bucket = { count: 0, resetAt: now + windowMs };
-    buckets.set(key, bucket);
-  }
-
-  bucket.count += 1;
-  if (bucket.count > max) {
-    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
-    sendError(
-      res,
-      new HttpError(
-        429,
-        "RATE_LIMITED",
-        `Too many plan requests. Retry after ${retryAfterSec} seconds.`,
-        { retryAfterSec, max, windowMs },
-        { "Retry-After": String(retryAfterSec) }
-      )
-    );
+  const perIp = hit(`plan:${clientKey(req)}`, getPlanRateLimitMax(), windowMs, now);
+  if (perIp.limited) {
+    reject(res, perIp.retryAfterSec, getPlanRateLimitMax(), windowMs, "Too many plan requests.");
     return;
   }
-
+  const global = hit("plan:global", getPlanRateLimitGlobalMax(), windowMs, now);
+  if (global.limited) {
+    reject(res, global.retryAfterSec, getPlanRateLimitGlobalMax(), windowMs, "Too many plan requests.");
+    return;
+  }
   next();
+}
+
+export function confirmFundedRateLimit(req: Request, res: Response, next: NextFunction): void {
+  const windowMs = getPlanRateLimitWindowMs();
+  const max = getConfirmFundedRateLimitMax();
+  const result = hit(`confirm:${clientKey(req)}`, max, windowMs, nowMs());
+  if (result.limited) {
+    reject(res, result.retryAfterSec, max, windowMs, "Too many funding checks.");
+    return;
+  }
+  next();
+}
+
+function nowMs(): number {
+  return Date.now();
 }

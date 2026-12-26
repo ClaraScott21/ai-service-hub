@@ -12,7 +12,7 @@ import {
 import { CHAIN_CONFIG } from "../../../shared/types";
 import { runAgentPipeline } from "../agents/pipeline";
 import { asyncHandler, HttpError } from "../errors";
-import { planRateLimit } from "../middleware/planRateLimit";
+import { confirmFundedRateLimit, planRateLimit } from "../middleware/planRateLimit";
 import { parsePlanRequest, planTask } from "../orchestrator";
 import { chainVerifier } from "../services/chain";
 import { pinataClient } from "../services/pinata";
@@ -60,6 +60,7 @@ tasksRouter.post(
 
 tasksRouter.post(
   "/tasks/:id/confirm-funded",
+  confirmFundedRateLimit,
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
     const task = getTaskOrThrow(taskId);
@@ -112,6 +113,7 @@ tasksRouter.post(
       clientWallet: task.clientWallet,
       quotedPriceUsdc: task.quotedPriceUsdc || task.budgetUsdc,
       acceptanceCriteriaHash: task.acceptanceCriteriaHash,
+      taskId,
     });
 
     const funded = taskStore.set({
@@ -140,6 +142,10 @@ tasksRouter.get(
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
     const task = getTaskOrThrow(taskId);
+    const clientWallet = typeof req.query.clientWallet === "string" ? req.query.clientWallet : "";
+    if (!clientWallet || clientWallet.toLowerCase() !== task.clientWallet.toLowerCase()) {
+      throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
+    }
     await syncTaskFromChain(task);
     await flushPersistence();
     res.json(taskResponse(taskId));
@@ -222,11 +228,12 @@ tasksRouter.post(
       const pinned = await pinataClient.pinJson(`agenttrust-dispute-${taskId}`, {
         taskId,
         onChainTaskId: task.onChainTaskId,
-        description: task.description,
-        acceptanceCriteria: task.acceptanceCriteria,
         acceptanceCriteriaHash: task.acceptanceCriteriaHash,
-        deliverables: task.deliverables,
-        messages: taskStore.getMessages(taskId),
+        deliverables: task.deliverables.map((item) => ({
+          type: item.type,
+          location: item.location,
+          verified: item.verified,
+        })),
         raisedBy: payload.raisedBy,
         clientEvidenceUri: payload.evidenceUri,
         disputeTxHash: payload.txHash,

@@ -37,10 +37,8 @@ export const pinataClient: PinataClient = {
     });
 
     if (!response.ok) {
-      const details = await response.text();
       throw new HttpError(502, "PINATA_PIN_FAILED", "Pinata rejected the evidence pin", {
         status: response.status,
-        details: details.slice(0, 500),
       });
     }
 

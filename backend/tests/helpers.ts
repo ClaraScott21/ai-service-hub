@@ -142,7 +142,13 @@ export async function startTestServer() {
   const baseUrl = `http://127.0.0.1:${port}`;
 
   async function request(path: string, init?: RequestInit) {
-    const response = await fetch(`${baseUrl}${path}`, {
+    const method = (init?.method || "GET").toUpperCase();
+    const taskGet = path.match(/^\/api\/tasks\/([^/?]+)$/);
+    const urlPath =
+      method === "GET" && taskGet && !path.includes("clientWallet=")
+        ? `${path}?clientWallet=${CLIENT}`
+        : path;
+    const response = await fetch(`${baseUrl}${urlPath}`, {
       headers: { "content-type": "application/json", ...(init?.headers || {}) },
       ...init,
     });

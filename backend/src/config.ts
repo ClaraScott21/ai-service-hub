@@ -33,8 +33,11 @@ export function getPort(): number {
   return Number(process.env.PORT || 3001);
 }
 
-export function getFrontendOrigin(): string {
-  return process.env.FRONTEND_ORIGIN || "http://localhost:5173";
+export function getFrontendOrigin(): string | false {
+  const configured = process.env.FRONTEND_ORIGIN?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "production") return false;
+  return "http://localhost:5173";
 }
 
 export function getPublicBaseUrl(): string {
@@ -104,7 +107,17 @@ export function getAgentPrivateKey(): `0x${string}` | undefined {
 
 export function getPlanRateLimitMax(): number {
   const parsed = Number(process.env.PLAN_RATE_LIMIT_MAX);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 20;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 8;
+}
+
+export function getPlanRateLimitGlobalMax(): number {
+  const parsed = Number(process.env.PLAN_RATE_LIMIT_GLOBAL_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 30;
+}
+
+export function getConfirmFundedRateLimitMax(): number {
+  const parsed = Number(process.env.CONFIRM_FUNDED_RATE_LIMIT_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 10;
 }
 
 export function getPlanRateLimitWindowMs(): number {
