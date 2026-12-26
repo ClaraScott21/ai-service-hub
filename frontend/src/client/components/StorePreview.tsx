@@ -16,7 +16,7 @@ function previewUrlOf(task: TaskRecord): URL | null {
   }
 }
 
-/** Shows the delivered store only if the backend verified it and the file really loads. */
+/** Shows the delivered website only if the backend verified it and the file really loads. */
 export function StorePreview({ task }: { task: TaskRecord }) {
   const url = previewUrlOf(task);
   const href = url?.href;
@@ -34,22 +34,22 @@ export function StorePreview({ task }: { task: TaskRecord }) {
   if (!url) {
     return (
       <p className="rounded border border-dashed border-slate-700 p-6 text-sm text-slate-400">
-        No verified store to preview yet.
+        No verified website to preview yet.
       </p>
     );
   }
-  if (check.isPending) return <p className="text-sm text-slate-400">Loading the store…</p>;
+  if (check.isPending) return <p className="text-sm text-slate-400">Loading the website…</p>;
   if (check.error) {
-    return <ErrorMessage>{`Could not load the store preview. ${check.error.message}`}</ErrorMessage>;
+    return <ErrorMessage>{`Could not load the website preview. ${check.error.message}`}</ErrorMessage>;
   }
 
   // On the same web address, allow-same-origin would let the delivered code reach this
-  // app and the wallet. Without it the store cannot use its saved cart.
+  // app and the wallet. Without it the website cannot load its data file or save a cart.
   const isSameOrigin = url.origin === window.location.origin;
   return (
     <div className="space-y-2">
       <iframe
-        title="Delivered store"
+        title="Delivered website"
         src={url.href}
         sandbox={`allow-scripts allow-forms${isSameOrigin ? "" : " allow-same-origin"}`}
         className="h-[600px] w-full rounded border border-slate-700 bg-white"
@@ -61,9 +61,9 @@ export function StorePreview({ task }: { task: TaskRecord }) {
           target="_blank"
           rel="noopener noreferrer"
         >
-          Open the store in a new tab
+          Open the website in a new tab
         </a>
-        {isSameOrigin ? " to test the cart and checkout. They do not work in this small view." : ""}
+        {isSameOrigin ? " to test it fully. Some parts do not load in this small view." : ""}
       </p>
     </div>
   );

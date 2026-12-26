@@ -36,7 +36,7 @@ export function LiveAgentRun() {
     <section className="mx-auto max-w-5xl space-y-5">
       <div>
         <h2 className="text-xl font-semibold">Live Agent Run</h2>
-        <p className="mt-1 text-sm text-slate-400">Demo agents build a fixed shoe store.</p>
+        <p className="mt-1 text-sm text-slate-400">Demo agents build a website for your task.</p>
       </div>
 
       {!taskId ? (
