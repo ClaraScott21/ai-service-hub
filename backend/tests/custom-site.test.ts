@@ -7,7 +7,7 @@ import { runAgentPipeline } from "../src/agents/pipeline";
 import { verifyGeneratedSiteOnDisk } from "../src/agents/testing";
 import { HttpError } from "../src/errors";
 import { taskOutputDir } from "../src/paths";
-import { setLlmClientForTests } from "../src/services/llm";
+import { setLlmClientForTests, setLlmRetryDelayForTests } from "../src/services/llm";
 import { taskStore } from "../src/store/memory";
 import { TaskStatus } from "../../shared/types";
 import { installMocks, seedTask } from "./helpers";
@@ -146,6 +146,57 @@ describe("custom website generation", () => {
 
     restoreEnv(previous);
     installMocks();
+  });
+
+  it("records the Gemini HTTP status when a funded pipeline call fails", async () => {
+    const previous = snapshotEnv();
+    const originalFetch = globalThis.fetch;
+    installMocks();
+    setLlmClientForTests(null);
+    setLlmRetryDelayForTests(0);
+    process.env.LLM_PROVIDER = "gemini";
+    process.env.GEMINI_API_KEY = "test-gemini-key";
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 429,
+            message: "Quota exceeded for gemini-3.5-flash-lite",
+            status: "RESOURCE_EXHAUSTED",
+          },
+        }),
+        { status: 429, headers: { "content-type": "application/json" } }
+      )) as typeof fetch;
+
+    const taskId = "task_gemini-http-fail";
+    seedTask(taskId, {
+      description: "Build me an online shoe store with product listings, a shopping cart, and checkout.",
+      status: TaskStatus.Funded,
+    });
+
+    try {
+      await assert.rejects(
+        () => runAgentPipeline(taskId),
+        (error: unknown) =>
+          error instanceof HttpError &&
+          error.code === "LLM_REQUEST_FAILED" &&
+          error.message.includes("HTTP 429") &&
+          error.message.includes("RESOURCE_EXHAUSTED")
+      );
+
+      const task = taskStore.get(taskId);
+      assert.equal(task?.status, TaskStatus.Failed);
+      const failed = taskStore
+        .getMessages(taskId)
+        .find((message) => message.action === "pipeline_failed" && message.status === "failed");
+      assert.ok(failed?.summary?.includes("HTTP 429"));
+      assert.ok(failed?.summary?.includes("Quota exceeded for gemini-3.5-flash-lite"));
+    } finally {
+      globalThis.fetch = originalFetch;
+      restoreEnv(previous);
+      setLlmRetryDelayForTests(null);
+      installMocks();
+    }
   });
 
   it("fails the pipeline honestly when the LLM returns invalid output", async () => {

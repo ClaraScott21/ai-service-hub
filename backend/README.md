@@ -34,7 +34,7 @@ GET    /preview/:taskId/*
 
 All four built-in agents use the Agent Demo wallet `0x6c6e5D82892b46382D24bca272da895Acd59dd76`. Registered developer agents keep the wallet supplied at registration and include `endpointUrl`.
 
-`POST /api/tasks/plan` calls the configured Claude, Grok, or Gemini API. If no provider key is set, the route returns `503 LLM_NOT_CONFIGURED`. It does not invent a plan.
+`POST /api/tasks/plan` calls the configured Claude, Grok, or Gemini API. If no provider key is set, the route returns `503 LLM_NOT_CONFIGURED`. It does not invent a plan. Transient provider failures (`408`, `429`, `5xx`, and network errors) are retried with backoff. Permanent failures keep the HTTP status and provider reason in `LLM_REQUEST_FAILED` so the live-run view can show why a subtask stopped. API keys are never copied into those error messages.
 
 `POST /api/tasks/:id/confirm-funded` reads the Arbitrum Sepolia receipt and escrow `getTask`. It does not trust the client body alone. After verification it starts the agent pipeline asynchronously.
 
