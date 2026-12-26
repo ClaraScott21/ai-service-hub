@@ -4,6 +4,7 @@ import { getPublicClient, simulateContract, writeContract } from "wagmi/actions"
 import type { Address, Hex, OnChainTask } from "@shared/types";
 import { CHAIN_CONFIG, EscrowTaskStatus } from "@shared/types";
 import { ESCROW_ABI, ESCROW_ADDRESS } from "../config/escrow";
+import { freshFees } from "./fees";
 
 /**
  * Checked against the deployed Kleros EvidenceModule. The function is nonpayable.
@@ -102,7 +103,7 @@ export async function submitEvidence(
   } as const;
   // Finds contract errors before the wallet opens.
   await simulateContract(config, call);
-  const hash = await writeContract(config, call);
+  const hash = await writeContract(config, { ...call, ...(await freshFees(client)) });
   onSent(hash);
 
   let receipt;

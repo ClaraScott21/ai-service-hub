@@ -15,6 +15,7 @@ import type { Address, Hex, TaskRecord } from "@shared/types";
 import { CHAIN_CONFIG, TaskStatus } from "@shared/types";
 import { api, ApiRequestError } from "../api/client";
 import { ESCROW_ABI, ESCROW_ADDRESS, metadataUriFor } from "../config/escrow";
+import { freshFees } from "./fees";
 import { formatUsdc } from "./format";
 
 const chainId = CHAIN_CONFIG.chainId;
@@ -111,6 +112,7 @@ async function approveUsdc(
     abi: erc20Abi,
     functionName: "approve",
     args: [ESCROW_ADDRESS, amount],
+    ...(await freshFees(client)),
   });
   onApproveTx(hash);
   const receipt = await client.waitForTransactionReceipt({ hash, timeout: RECEIPT_TIMEOUT_MS });
@@ -235,7 +237,7 @@ export async function payForTask({
     } as const;
     // Finds contract errors before the wallet asks the client to pay.
     await simulateContract(config, createTask);
-    createTx = await writeContract(config, createTask);
+    createTx = await writeContract(config, { ...createTask, ...(await freshFees(client)) });
   }
 
   setCreateTx(createTx);
