@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import type { ClarifyAnswers, ClarifyQuestion } from "../lib/clarifyApi";
 import {
+  optionTitles,
   parseClarifyAnswer,
   setClarifyCustomAnswer,
   toggleClarifyOption,
-  type ClarifyAnswers,
-  type ClarifyQuestion,
 } from "../lib/promptClarifier";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
@@ -53,10 +53,11 @@ export function ClarifyQuestionsPanel({
   const current = questions[Math.min(step, Math.max(total - 1, 0))];
   const isLast = step >= total - 1;
   const progress = total === 0 ? 0 : ((step + 1) / total) * 100;
+  const suggestions = current ? optionTitles(current) : [];
 
   const parsed = useMemo(() => {
     if (!current) return { selected: [] as string[], custom: "" };
-    return parseClarifyAnswer(answers[current.id] ?? "", current.suggestions);
+    return parseClarifyAnswer(answers[current.id] ?? "", optionTitles(current));
   }, [answers, current]);
 
   useEffect(() => {
@@ -69,7 +70,7 @@ export function ClarifyQuestionsPanel({
       setCustomDraft("");
       return;
     }
-    const nextCustom = parseClarifyAnswer(answers[current.id] ?? "", current.suggestions).custom;
+    const nextCustom = parseClarifyAnswer(answers[current.id] ?? "", optionTitles(current)).custom;
     setCustomDraft(nextCustom);
     setOtherOpen(Boolean(nextCustom.trim()));
     // Reset the Other draft only when landing on a question, so typing spaces is not trimmed away.
@@ -78,7 +79,7 @@ export function ClarifyQuestionsPanel({
 
   if (!current) return null;
 
-  const selectHint = current.selectMode === "multi" ? "Select all that apply" : "Pick one";
+  const selectHint = current.multiSelect ? "Select all that apply" : "Pick one";
 
   function goNext() {
     if (isLast) {
@@ -118,7 +119,7 @@ export function ClarifyQuestionsPanel({
           <p className="mt-1 text-sm text-slate-400">{selectHint}</p>
         </div>
 
-        <div className="space-y-2" role={current.selectMode === "single" ? "radiogroup" : "group"}>
+        <div className="space-y-2" role={current.multiSelect ? "group" : "radiogroup"}>
           {current.options.map((option, index) => {
             const selected = parsed.selected.some(
               (item) => item.toLowerCase() === option.title.toLowerCase()
@@ -139,8 +140,8 @@ export function ClarifyQuestionsPanel({
                     toggleClarifyOption(
                       answers[current.id] ?? "",
                       option.title,
-                      current.suggestions,
-                      current.selectMode
+                      suggestions,
+                      current.multiSelect
                     )
                   )
                 }
@@ -183,7 +184,7 @@ export function ClarifyQuestionsPanel({
               <input
                 className="w-full min-w-0 rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30"
                 value={customDraft}
-                placeholder={current.placeholder}
+                placeholder="Type your own answer"
                 onChange={(event) => {
                   const nextCustom = event.target.value;
                   setCustomDraft(nextCustom);
@@ -191,9 +192,9 @@ export function ClarifyQuestionsPanel({
                     current.id,
                     setClarifyCustomAnswer(
                       answers[current.id] ?? "",
-                      current.suggestions,
+                      suggestions,
                       nextCustom,
-                      current.selectMode
+                      current.multiSelect
                     )
                   );
                 }}
