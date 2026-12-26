@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import type { AgentMessage, TaskRecord } from "../../../shared/types";
 import { DATA_ROOT } from "../config";
+import { persistTasksSnapshot } from "../persist";
 
 const TASKS_FILE = path.join(DATA_ROOT, "tasks.json");
 const MESSAGES_FILE = path.join(DATA_ROOT, "messages.json");
@@ -29,6 +30,7 @@ function persist(): void {
   } catch {
     // Keep the in-memory records if the host filesystem cannot persist them.
   }
+  persistTasksSnapshot([...tasks.values()], Object.fromEntries(messages.entries()));
 }
 
 function load(): void {
@@ -85,6 +87,14 @@ export const taskStore = {
     messages.set(taskId, list);
     persist();
     return [...list];
+  },
+  replaceAll(nextTasks: TaskRecord[], nextMessages: Record<string, AgentMessage[]>): void {
+    tasks.clear();
+    messages.clear();
+    for (const task of nextTasks) tasks.set(task.id, task);
+    for (const [taskId, list] of Object.entries(nextMessages)) {
+      messages.set(taskId, list);
+    }
   },
   resetForTests(): void {
     tasks.clear();

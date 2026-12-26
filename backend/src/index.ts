@@ -1,10 +1,26 @@
 import { createApp } from "./app";
 import { getPort } from "./config";
+import { loadDatabaseSnapshot, restoreGeneratedFiles } from "./persist";
+import { taskStore } from "./store/memory";
+import { reputationStore } from "./store/reputation";
 
-const app = createApp();
 const port = getPort();
 const host = process.env.HOST || "0.0.0.0";
 
-app.listen(port, host, () => {
-  console.log(`AgentTrust listening on http://${host}:${port}`);
+async function main() {
+  const snapshot = await loadDatabaseSnapshot();
+  if (snapshot) {
+    taskStore.replaceAll(snapshot.tasks, snapshot.messages);
+    reputationStore.replaceAll(snapshot.scores);
+    restoreGeneratedFiles(snapshot.files);
+  }
+  const app = createApp();
+  app.listen(port, host, () => {
+    console.log(`AgentTrust listening on http://${host}:${port}`);
+  });
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
 });

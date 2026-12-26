@@ -7,6 +7,7 @@ import {
 } from "../../../shared/types";
 import { getPublicBaseUrl } from "../config";
 import { chainVerifier } from "../services/chain";
+import { flushPersistence } from "../persist";
 import { reputationStore } from "../store/reputation";
 import { taskStore } from "../store/memory";
 import { runBackendAgent } from "./backend-agent";
@@ -180,5 +181,6 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
     throw error;
   } finally {
     for (const agentId of selected) setAgentBusy(agentId, false);
+    await flushPersistence();
   }
 }

@@ -16,6 +16,7 @@ import { planRateLimit } from "../middleware/planRateLimit";
 import { parsePlanRequest, planTask } from "../orchestrator";
 import { chainVerifier } from "../services/chain";
 import { pinataClient } from "../services/pinata";
+import { flushPersistence } from "../persist";
 import { markTaskReleased, syncTaskFromChain } from "../services/sync";
 import { reputationStore } from "../store/reputation";
 import { taskStore } from "../store/memory";
@@ -129,6 +130,7 @@ tasksRouter.post(
       console.error(`Agent pipeline failed for ${taskId}:`, error instanceof Error ? error.message : error);
     });
 
+    await flushPersistence();
     res.json({ task: funded });
   })
 );
@@ -139,6 +141,7 @@ tasksRouter.get(
     const taskId = requireTaskId(req.params.id);
     const task = getTaskOrThrow(taskId);
     await syncTaskFromChain(task);
+    await flushPersistence();
     res.json(taskResponse(taskId));
   })
 );
@@ -181,6 +184,7 @@ tasksRouter.post(
     }
 
     const updated = markTaskReleased(task, txHash);
+    await flushPersistence();
     res.json({ task: updated });
   })
 );
@@ -251,6 +255,7 @@ tasksRouter.post(
         createdAt: new Date().toISOString(),
       },
     });
+    await flushPersistence();
     res.json(warning ? { task: updated, warning } : { task: updated });
   })
 );
@@ -313,6 +318,7 @@ tasksRouter.post(
           }
         : undefined,
     });
+    await flushPersistence();
     res.json({ task: updated });
   })
 );

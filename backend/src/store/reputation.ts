@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { PRE_REGISTERED_AGENT_IDS, type PreRegisteredAgentId } from "../../../shared/types";
 import { DATA_ROOT } from "../config";
+import { persistReputationSnapshot } from "../persist";
 
 const REPUTATION_FILE = path.join(DATA_ROOT, "reputation.json");
 
@@ -43,6 +44,7 @@ function persist(): void {
   } catch {
     // Keep the in-memory scores if the host filesystem cannot persist them.
   }
+  persistReputationSnapshot(scores);
 }
 
 export const reputationStore = {
@@ -63,6 +65,12 @@ export const reputationStore = {
       }
     }
     persist();
+  },
+  replaceAll(next: Partial<ReputationMap>): void {
+    scores = defaultScores();
+    for (const id of PRE_REGISTERED_AGENT_IDS) {
+      if (typeof next[id] === "number") scores[id] = clamp(next[id]!);
+    }
   },
   resetForTests(): void {
     scores = defaultScores();
