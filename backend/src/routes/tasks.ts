@@ -12,9 +12,11 @@ import {
 import { CHAIN_CONFIG } from "../../../shared/types";
 import { runAgentPipeline } from "../agents/pipeline";
 import { asyncHandler, HttpError } from "../errors";
+import { planRateLimit } from "../middleware/planRateLimit";
 import { parsePlanRequest, planTask } from "../orchestrator";
 import { chainVerifier } from "../services/chain";
 import { pinataClient } from "../services/pinata";
+import { markTaskReleased, syncTaskFromChain } from "../services/sync";
 import { reputationStore } from "../store/reputation";
 import { taskStore } from "../store/memory";
 import {
@@ -41,8 +43,13 @@ function taskResponse(taskId: string): GetTaskResponse & { messages: ReturnType<
   };
 }
 
+function sameTxHash(left?: string, right?: string): boolean {
+  return Boolean(left && right && left.toLowerCase() === right.toLowerCase());
+}
+
 tasksRouter.post(
   "/tasks/plan",
+  planRateLimit,
   asyncHandler(async (req, res) => {
     const request = parsePlanRequest(req.body);
     const task = await planTask(request);
@@ -55,9 +62,6 @@ tasksRouter.post(
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
     const task = getTaskOrThrow(taskId);
-    if (task.status !== TaskStatus.AwaitingFunding && task.status !== TaskStatus.Planned) {
-      throw new HttpError(409, "INVALID_STATUS", `Task cannot be funded from status ${task.status}`);
-    }
 
     const body = req.body as Partial<ConfirmFundedRequest>;
     const payload: ConfirmFundedRequest = {
@@ -65,6 +69,36 @@ tasksRouter.post(
       escrowAddress: requireAddress(body.escrowAddress, "escrowAddress"),
       onChainTaskId: requireString(body.onChainTaskId, "onChainTaskId"),
     };
+
+    const existingByTx = taskStore.findByFundTxHash(payload.txHash);
+    if (existingByTx && existingByTx.id !== taskId) {
+      throw new HttpError(
+        409,
+        "FUNDING_TX_ALREADY_USED",
+        "This funding transaction hash is already bound to another task"
+      );
+    }
+    const existingByOnChain = taskStore.findByOnChainTaskId(payload.onChainTaskId);
+    if (existingByOnChain && existingByOnChain.id !== taskId) {
+      throw new HttpError(
+        409,
+        "ON_CHAIN_TASK_ALREADY_BOUND",
+        "This onChainTaskId is already bound to another task"
+      );
+    }
+
+    if (
+      sameTxHash(task.fundTxHash, payload.txHash) &&
+      task.onChainTaskId &&
+      taskStore.findByOnChainTaskId(payload.onChainTaskId)?.id === taskId
+    ) {
+      res.json({ task });
+      return;
+    }
+
+    if (task.status !== TaskStatus.AwaitingFunding && task.status !== TaskStatus.Planned) {
+      throw new HttpError(409, "INVALID_STATUS", `Task cannot be funded from status ${task.status}`);
+    }
 
     if (!task.acceptanceCriteriaHash) {
       throw new HttpError(500, "MISSING_CRITERIA_HASH", "Planned task is missing acceptanceCriteriaHash");
@@ -103,6 +137,8 @@ tasksRouter.get(
   "/tasks/:id",
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
+    const task = getTaskOrThrow(taskId);
+    await syncTaskFromChain(task);
     res.json(taskResponse(taskId));
   })
 );
@@ -111,7 +147,11 @@ tasksRouter.post(
   "/tasks/:id/approve",
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
-    const task = getTaskOrThrow(taskId);
+    let task = await syncTaskFromChain(getTaskOrThrow(taskId));
+    if (task.status === TaskStatus.Released) {
+      res.json({ task });
+      return;
+    }
     if (task.status !== TaskStatus.Submitted) {
       throw new HttpError(409, "INVALID_STATUS", "Only submitted tasks can be approved");
     }
@@ -121,19 +161,26 @@ tasksRouter.post(
 
     const body = req.body as Partial<ApproveTaskRequest>;
     const txHash = requireTxHash(body.txHash, "txHash");
-    await chainVerifier.verifyApprove({
-      txHash,
-      escrowAddress: task.escrowAddress,
-      onChainTaskId: task.onChainTaskId,
-      clientWallet: task.clientWallet,
-    });
 
-    reputationStore.adjust(task.selectedAgents, 5);
-    const updated = taskStore.set({
-      ...task,
-      status: TaskStatus.Released,
-      approveTxHash: txHash,
-    });
+    try {
+      await chainVerifier.verifyApprove({
+        txHash,
+        escrowAddress: task.escrowAddress,
+        onChainTaskId: task.onChainTaskId,
+        clientWallet: task.clientWallet,
+      });
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.code !== "APPROVE_EVENT_MISSING") {
+        throw error;
+      }
+      await chainVerifier.verifyTimeoutClaim({
+        txHash,
+        escrowAddress: task.escrowAddress,
+        onChainTaskId: task.onChainTaskId,
+      });
+    }
+
+    const updated = markTaskReleased(task, txHash);
     res.json({ task: updated });
   })
 );
@@ -142,7 +189,7 @@ tasksRouter.post(
   "/tasks/:id/dispute",
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
-    const task = getTaskOrThrow(taskId);
+    let task = await syncTaskFromChain(getTaskOrThrow(taskId));
     if (task.status !== TaskStatus.Submitted && task.status !== TaskStatus.Approved) {
       throw new HttpError(409, "INVALID_STATUS", "Only submitted tasks can be disputed");
     }
@@ -165,18 +212,28 @@ tasksRouter.post(
       raisedBy: payload.raisedBy,
     });
 
-    const pinned = await pinataClient.pinJson(`agenttrust-dispute-${taskId}`, {
-      taskId,
-      onChainTaskId: task.onChainTaskId,
-      description: task.description,
-      acceptanceCriteria: task.acceptanceCriteria,
-      acceptanceCriteriaHash: task.acceptanceCriteriaHash,
-      deliverables: task.deliverables,
-      messages: taskStore.getMessages(taskId),
-      raisedBy: payload.raisedBy,
-      clientEvidenceUri: payload.evidenceUri,
-      disputeTxHash: payload.txHash,
-    });
+    let evidenceUri = onChain.evidenceUri || payload.evidenceUri;
+    let warning: string | undefined;
+    try {
+      const pinned = await pinataClient.pinJson(`agenttrust-dispute-${taskId}`, {
+        taskId,
+        onChainTaskId: task.onChainTaskId,
+        description: task.description,
+        acceptanceCriteria: task.acceptanceCriteria,
+        acceptanceCriteriaHash: task.acceptanceCriteriaHash,
+        deliverables: task.deliverables,
+        messages: taskStore.getMessages(taskId),
+        raisedBy: payload.raisedBy,
+        clientEvidenceUri: payload.evidenceUri,
+        disputeTxHash: payload.txHash,
+      });
+      evidenceUri = pinned.uri;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      warning =
+        `On-chain dispute is confirmed, but Pinata pinning failed: ${reason}. ` +
+        `Using the verified on-chain evidenceUri ${evidenceUri}.`;
+    }
 
     const updated = taskStore.set({
       ...task,
@@ -188,13 +245,13 @@ tasksRouter.post(
         onChainTaskId: task.onChainTaskId,
         disputeId: onChain.disputeId,
         raisedBy: payload.raisedBy,
-        evidenceUri: pinned.uri,
+        evidenceUri,
         status: DisputeStatus.Open,
         klerosCaseUrl: `${CHAIN_CONFIG.klerosCourtUrl}/cases/${onChain.disputeId}`,
         createdAt: new Date().toISOString(),
       },
     });
-    res.json({ task: updated });
+    res.json(warning ? { task: updated, warning } : { task: updated });
   })
 );
 

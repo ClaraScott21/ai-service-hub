@@ -84,6 +84,7 @@ Optional:
 - `LLM_PROVIDER=claude`, `LLM_PROVIDER=grok`, or `LLM_PROVIDER=gemini`. If omitted, the backend auto-detects from the first configured key in that order.
 - `CLAUDE_MODEL`, `GROK_MODEL`, or `GEMINI_MODEL=gemini-3.5-flash-lite`
 - `AGENT_PRIVATE_KEY` — backend-only `submitWork` after Testing Agent verification. Never expose this to an LLM.
+- `PLAN_RATE_LIMIT_MAX` / `PLAN_RATE_LIMIT_WINDOW_MS` — per-IP limit for `POST /api/tasks/plan` (defaults: 20 requests / 60s).
 
 ## AI assistant checklist
 
@@ -111,6 +112,8 @@ API: `http://localhost:3001/api/health`
 
 Health, agent listing, planning, preview, and the agent pipeline are implemented. Chain routes verify receipts. They do not return fake hashes or rulings.
 
-On-chain `submitWork` runs only when `AGENT_PRIVATE_KEY` is set. Without that key, the off-chain task can still reach `submitted` after Testing Agent verification, but the escrow stays `Funded` until the agent wallet calls `submitWork`.
+On-chain `submitWork` runs only when `AGENT_PRIVATE_KEY` is set. Without that key, Testing Agent verification still keeps the deliverables available, but the off-chain task stays `running` until escrow `getTask` shows `Submitted`. `GET /api/tasks/:id` syncs that on-chain state. `approveWork` and `raiseDispute` stay blocked until then.
+
+`POST /api/tasks/:id/confirm-funded` rejects a funding `txHash` or `onChainTaskId` that is already bound to another task. A verified on-chain dispute is recorded even if Pinata pinning fails. `POST /api/tasks/:id/ruling` requires a successful Arbitrum Sepolia receipt whose logs include `DisputeResolved` or `Ruling` from the deployed escrow. `claimAfterTimeout` can be synced from `POST /api/tasks/:id/approve` or from `GET /api/tasks/:id`.
 
 Prior work disclosure lives in the root `README.md`, including [kleros-x402](https://github.com/kleros/kleros-x402) (MIT).

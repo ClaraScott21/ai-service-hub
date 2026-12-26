@@ -46,6 +46,12 @@ export interface ApproveVerificationInput {
   clientWallet: Address;
 }
 
+export interface TimeoutClaimVerificationInput {
+  txHash: Hex;
+  escrowAddress: Address;
+  onChainTaskId: string;
+}
+
 export interface DisputeVerificationInput {
   txHash: Hex;
   escrowAddress: Address;
@@ -61,11 +67,25 @@ export interface RulingReadInput {
   disputeId: string;
 }
 
+export interface ReceiptLogLike {
+  address: Address;
+  data: Hex;
+  topics: readonly Hex[] | Hex[];
+}
+
+export interface RulingReceiptLike {
+  status: string;
+  to: Address | null;
+  logs: ReceiptLogLike[];
+}
+
 export interface ChainVerifier {
   verifyCreateTask(input: CreateTaskVerificationInput): Promise<OnChainTask>;
   verifyApprove(input: ApproveVerificationInput): Promise<OnChainTask>;
+  verifyTimeoutClaim(input: TimeoutClaimVerificationInput): Promise<OnChainTask>;
   verifyDispute(input: DisputeVerificationInput): Promise<OnChainTask>;
   readRuling(input: RulingReadInput): Promise<OnChainTask>;
+  readTask(escrowAddress: Address, onChainTaskId: string): Promise<OnChainTask>;
   submitWorkIfConfigured(input: {
     escrowAddress: Address;
     onChainTaskId: string;
@@ -184,9 +204,13 @@ async function readOnChainTask(escrowAddress: Address, onChainTaskId: string): P
   }
 }
 
-function assertEscrowAddress(escrowAddress: Address, receipt: TransactionReceipt): void {
+function expectedEscrowAddress(): Address | undefined {
   const artifact = loadEscrowArtifact();
-  const expected = artifact.address || getEscrowAddressFromEnv();
+  return artifact.address || (getEscrowAddressFromEnv() as Address | undefined);
+}
+
+function assertConfiguredEscrowAddress(escrowAddress: Address): void {
+  const expected = expectedEscrowAddress();
   if (expected && !addressesEqual(expected, escrowAddress)) {
     throw new HttpError(
       400,
@@ -194,6 +218,10 @@ function assertEscrowAddress(escrowAddress: Address, receipt: TransactionReceipt
       "escrowAddress does not match the deployed AgentTrustEscrow address"
     );
   }
+}
+
+function assertEscrowAddress(escrowAddress: Address, receipt: TransactionReceipt): void {
+  assertConfiguredEscrowAddress(escrowAddress);
   if (receipt.to && !addressesEqual(receipt.to, escrowAddress)) {
     throw new HttpError(
       400,
@@ -203,22 +231,105 @@ function assertEscrowAddress(escrowAddress: Address, receipt: TransactionReceipt
   }
 }
 
-function findEvent(
-  receipt: TransactionReceipt,
+export function findEscrowEvent(
+  receipt: { logs: ReceiptLogLike[] },
   abi: Abi,
-  eventName: string
+  eventName: string,
+  escrowAddress: Address
 ): Record<string, unknown> | undefined {
   for (const log of receipt.logs) {
+    if (!addressesEqual(log.address, escrowAddress)) {
+      continue;
+    }
     try {
-      const decoded = decodeEventLog({ abi, data: log.data, topics: log.topics });
+      const decoded = decodeEventLog({
+        abi,
+        data: log.data,
+        topics: log.topics as [Hex, ...Hex[]],
+      });
       if (decoded.eventName === eventName) {
         return decoded.args as unknown as Record<string, unknown>;
       }
     } catch {
-      // Ignore logs from other contracts.
+      // Ignore logs that do not match this ABI.
     }
   }
   return undefined;
+}
+
+function sameId(left: unknown, right: unknown): boolean {
+  try {
+    return BigInt(String(left)) === BigInt(String(right));
+  } catch {
+    return String(left) === String(right);
+  }
+}
+
+export function assertRulingReceipt(input: {
+  receipt: RulingReceiptLike;
+  abi: Abi;
+  escrowAddress: Address;
+  onChainTaskId: string;
+  disputeId: string;
+  onChain: OnChainTask;
+}): void {
+  if (input.receipt.status !== "success") {
+    throw new HttpError(400, "TX_FAILED", "Ruling transaction failed on-chain");
+  }
+
+  const resolved = findEscrowEvent(
+    input.receipt,
+    input.abi,
+    "DisputeResolved",
+    input.escrowAddress
+  );
+  const rulingEvent = findEscrowEvent(input.receipt, input.abi, "Ruling", input.escrowAddress);
+
+  if (!resolved && !rulingEvent) {
+    throw new HttpError(
+      400,
+      "RULING_EVENT_MISSING",
+      "Receipt does not contain a DisputeResolved or Ruling event from the deployed AgentTrustEscrow"
+    );
+  }
+
+  if (resolved) {
+    if (!sameId(resolved.taskId, input.onChainTaskId)) {
+      throw new HttpError(400, "ONCHAIN_TASK_MISMATCH", "DisputeResolved taskId does not match onChainTaskId");
+    }
+    if (!sameId(resolved.disputeId, input.disputeId)) {
+      throw new HttpError(400, "DISPUTE_ID_MISMATCH", "DisputeResolved disputeId does not match the task");
+    }
+    if (Number(resolved.ruling) !== input.onChain.ruling) {
+      throw new HttpError(400, "RULING_MISMATCH", "DisputeResolved ruling does not match on-chain getTask state");
+    }
+  }
+
+  if (rulingEvent) {
+    if (!sameId(rulingEvent._disputeID, input.disputeId)) {
+      throw new HttpError(400, "DISPUTE_ID_MISMATCH", "Ruling disputeId does not match the task");
+    }
+    if (Number(rulingEvent._ruling) !== input.onChain.ruling) {
+      throw new HttpError(400, "RULING_MISMATCH", "Ruling event does not match on-chain getTask state");
+    }
+  }
+
+  if (!sameId(input.onChain.id, input.onChainTaskId)) {
+    throw new HttpError(400, "ONCHAIN_TASK_MISMATCH", "getTask id does not match onChainTaskId");
+  }
+  if (!sameId(input.onChain.disputeId, input.disputeId)) {
+    throw new HttpError(400, "DISPUTE_ID_MISMATCH", "disputeId does not match the on-chain task");
+  }
+  if (
+    input.onChain.status !== EscrowTaskStatus.Released &&
+    input.onChain.status !== EscrowTaskStatus.Refunded
+  ) {
+    throw new HttpError(
+      400,
+      "RULING_NOT_EXECUTED",
+      "On-chain task is not Released or Refunded. A simulated ruling is not enough."
+    );
+  }
 }
 
 const liveVerifier: ChainVerifier = {
@@ -228,13 +339,13 @@ const liveVerifier: ChainVerifier = {
     const receipt = await requireSuccessfulReceipt(input.txHash);
     assertEscrowAddress(input.escrowAddress, receipt);
 
-    const created = findEvent(receipt, artifact.abi, "TaskCreated");
+    const created = findEscrowEvent(receipt, artifact.abi, "TaskCreated", input.escrowAddress);
     if (!created) {
       throw new HttpError(400, "CREATE_EVENT_MISSING", "Receipt does not contain a TaskCreated event");
     }
 
     const eventTaskId = String(created.taskId);
-    if (eventTaskId !== String(input.onChainTaskId)) {
+    if (!sameId(eventTaskId, input.onChainTaskId)) {
       throw new HttpError(400, "ONCHAIN_TASK_MISMATCH", "onChainTaskId does not match TaskCreated");
     }
 
@@ -267,11 +378,11 @@ const liveVerifier: ChainVerifier = {
     const receipt = await requireSuccessfulReceipt(input.txHash);
     assertEscrowAddress(input.escrowAddress, receipt);
 
-    const approved = findEvent(receipt, artifact.abi, "WorkApproved");
+    const approved = findEscrowEvent(receipt, artifact.abi, "WorkApproved", input.escrowAddress);
     if (!approved) {
       throw new HttpError(400, "APPROVE_EVENT_MISSING", "Receipt does not contain a WorkApproved event");
     }
-    if (String(approved.taskId) !== String(input.onChainTaskId)) {
+    if (!sameId(approved.taskId, input.onChainTaskId)) {
       throw new HttpError(400, "ONCHAIN_TASK_MISMATCH", "approve tx does not match onChainTaskId");
     }
 
@@ -285,17 +396,42 @@ const liveVerifier: ChainVerifier = {
     return onChain;
   },
 
+  async verifyTimeoutClaim(input) {
+    if (overrideVerifier) return overrideVerifier.verifyTimeoutClaim(input);
+    const artifact = loadEscrowArtifact();
+    const receipt = await requireSuccessfulReceipt(input.txHash);
+    assertEscrowAddress(input.escrowAddress, receipt);
+
+    const claimed = findEscrowEvent(receipt, artifact.abi, "TimeoutClaimed", input.escrowAddress);
+    if (!claimed) {
+      throw new HttpError(
+        400,
+        "TIMEOUT_EVENT_MISSING",
+        "Receipt does not contain a TimeoutClaimed event"
+      );
+    }
+    if (!sameId(claimed.taskId, input.onChainTaskId)) {
+      throw new HttpError(400, "ONCHAIN_TASK_MISMATCH", "claimAfterTimeout tx does not match onChainTaskId");
+    }
+
+    const onChain = await readOnChainTask(input.escrowAddress, input.onChainTaskId);
+    if (onChain.status !== EscrowTaskStatus.Released) {
+      throw new HttpError(400, "NOT_RELEASED", "On-chain task is not Released after claimAfterTimeout");
+    }
+    return onChain;
+  },
+
   async verifyDispute(input) {
     if (overrideVerifier) return overrideVerifier.verifyDispute(input);
     const artifact = loadEscrowArtifact();
     const receipt = await requireSuccessfulReceipt(input.txHash);
     assertEscrowAddress(input.escrowAddress, receipt);
 
-    const raised = findEvent(receipt, artifact.abi, "DisputeRaised");
+    const raised = findEscrowEvent(receipt, artifact.abi, "DisputeRaised", input.escrowAddress);
     if (!raised) {
       throw new HttpError(400, "DISPUTE_EVENT_MISSING", "Receipt does not contain a DisputeRaised event");
     }
-    if (String(raised.taskId) !== String(input.onChainTaskId)) {
+    if (!sameId(raised.taskId, input.onChainTaskId)) {
       throw new HttpError(400, "ONCHAIN_TASK_MISMATCH", "dispute tx does not match onChainTaskId");
     }
     if (!addressesEqual(String(raised.raisedBy), input.raisedBy)) {
@@ -314,26 +450,34 @@ const liveVerifier: ChainVerifier = {
 
   async readRuling(input) {
     if (overrideVerifier) return overrideVerifier.readRuling(input);
+    const artifact = loadEscrowArtifact();
     const receipt = await requireSuccessfulReceipt(input.txHash);
+    assertConfiguredEscrowAddress(input.escrowAddress);
+
     const onChain = await readOnChainTask(input.escrowAddress, input.onChainTaskId);
-    if (onChain.disputeId !== String(input.disputeId)) {
-      throw new HttpError(400, "DISPUTE_ID_MISMATCH", "disputeId does not match the on-chain task");
-    }
-    if (
-      onChain.status !== EscrowTaskStatus.Released &&
-      onChain.status !== EscrowTaskStatus.Refunded
-    ) {
-      throw new HttpError(
-        400,
-        "RULING_NOT_EXECUTED",
-        "On-chain task is not Released or Refunded. A simulated ruling is not enough."
-      );
-    }
-    if (receipt.to && !addressesEqual(receipt.to, CHAIN_CONFIG.kleros.klerosCore) && !addressesEqual(receipt.to, input.escrowAddress)) {
-      // Ruling execution may be included in a KlerosCore tx that calls escrow.rule.
-      // Receipt success plus on-chain task state is the source of truth.
-    }
+    assertRulingReceipt({
+      receipt: {
+        status: receipt.status,
+        to: receipt.to,
+        logs: receipt.logs.map((log) => ({
+          address: log.address,
+          data: log.data,
+          topics: log.topics,
+        })),
+      },
+      abi: artifact.abi,
+      escrowAddress: input.escrowAddress,
+      onChainTaskId: input.onChainTaskId,
+      disputeId: input.disputeId,
+      onChain,
+    });
     return onChain;
+  },
+
+  async readTask(escrowAddress, onChainTaskId) {
+    if (overrideVerifier) return overrideVerifier.readTask(escrowAddress, onChainTaskId);
+    assertConfiguredEscrowAddress(escrowAddress);
+    return readOnChainTask(escrowAddress, onChainTaskId);
   },
 
   async submitWorkIfConfigured(input) {
@@ -377,11 +521,17 @@ export const chainVerifier: ChainVerifier = {
   verifyApprove(input) {
     return (overrideVerifier || liveVerifier).verifyApprove(input);
   },
+  verifyTimeoutClaim(input) {
+    return (overrideVerifier || liveVerifier).verifyTimeoutClaim(input);
+  },
   verifyDispute(input) {
     return (overrideVerifier || liveVerifier).verifyDispute(input);
   },
   readRuling(input) {
     return (overrideVerifier || liveVerifier).readRuling(input);
+  },
+  readTask(escrowAddress, onChainTaskId) {
+    return (overrideVerifier || liveVerifier).readTask(escrowAddress, onChainTaskId);
   },
   submitWorkIfConfigured(input) {
     return (overrideVerifier || liveVerifier).submitWorkIfConfigured(input);
