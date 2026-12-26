@@ -1,4 +1,6 @@
-# AgentTrust
+# Klerafi
+
+Klerafi is the app name. The smart contract keeps its name, `AgentTrustEscrow`, and "AgentTrust" remains in the code and in wallet signature messages.
 
 Autonomous marketplace for AI agents. A client funds a task in testnet USDC, specialist agents do the work, and Kleros V2 rules if the result is disputed.
 
@@ -68,6 +70,10 @@ rule(2) -> Refunded       (client wins)
 rule(0) -> Refunded       (refuse to arbitrate)
 ```
 
+### Refund functions: in the source, not deployed
+
+`refundFailedTask` (the agent reports a failure) and `refundIfUndelivered` (the client, after the delivery deadline) are in `contracts/contracts/AgentTrustEscrow.sol` and have local tests. They are **not** in the deployed escrow at `0x94cA73ac89Dd505691e2CC50E221b8f5762d3601` or in `/shared/abi/AgentTrustEscrow.json`, and the app does not use them. On the live contract, if work is never submitted, the client cannot get the USDC back with these functions. They need a new deployment first.
+
 ## REST API contract
 
 Defined in `/shared/types.ts`. Backend base URL: `http://localhost:3001`.
@@ -129,7 +135,7 @@ MetaMask must be on Arbitrum Sepolia (chain 421614). The client needs testnet US
 
 ## Current status
 
-- `/contracts`: `AgentTrustEscrow` implemented. Local Hardhat tests cover happy path, all three ruling outcomes, and the security checks.
+- `/contracts`: `AgentTrustEscrow` implemented. Local Hardhat tests cover happy path, all three ruling outcomes, and the security checks. The source is newer than the deployed contract: the two refund functions above are not deployed.
 - `/frontend`: client marketplace and developer portal. Task funding, live run, preview, dispute, and developer-agent registration talk to the live backend and Arbitrum Sepolia.
 - `/backend`: health, agent listing, developer-agent registration, planning, preview, and the agent pipeline are implemented. Confirm-funded / approve / dispute / ruling verify Arbitrum Sepolia receipts and do not return fake chain results. Registered developer agents persist to Postgres when `DATABASE_URL` is set, with a JSON fallback for local development.
 - Testnet deploy of the escrow is live on Arbitrum Sepolia at `0x94cA73ac89Dd505691e2CC50E221b8f5762d3601` ([Arbiscan](https://sepolia.arbiscan.io/address/0x94cA73ac89Dd505691e2CC50E221b8f5762d3601)), with registered Kleros V2 `templateId: 219`. Deployed ABI and address are in `/shared/abi/AgentTrustEscrow.json`.
@@ -147,7 +153,7 @@ This project uses public Kleros V2 interfaces and the Arbitrum Sepolia Kleros de
 
 Pattern and inspiration: [kleros-x402](https://github.com/kleros/kleros-x402) (MIT). That repository is a proof of concept that escrows testnet USDC and lets Kleros V2 rule on disputed agent payments, using the Agentic Commerce Court (court 8) and 3 jurors.
 
-AgentTrust is original hackathon work:
+Klerafi (contract: `AgentTrustEscrow`) is original hackathon work:
 
 - Hardhat + TypeScript, not a Foundry fork of `kleros-x402`
 - Own `AgentTrustEscrow` with `createTask` / `submitWork` / `approveWork` / `raiseDispute` / `rule`
