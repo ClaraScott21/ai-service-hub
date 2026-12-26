@@ -18,16 +18,19 @@ export function getFrontendOrigin(): string {
 }
 
 export function getPublicBaseUrl(): string {
-  return (process.env.PUBLIC_BASE_URL || `http://localhost:${getPort()}`).replace(/\/$/, "");
+  const configured = process.env.PUBLIC_BASE_URL?.trim();
+  if (configured) return configured.replace(/\/$/, "");
+  if (process.env.NODE_ENV === "production") return "";
+  return `http://localhost:${getPort()}`;
 }
 
 export function getRpcUrl(): string {
   return process.env.ARBITRUM_SEPOLIA_RPC_URL || CHAIN_CONFIG.rpcUrl;
 }
 
-export function getEscrowAddressFromEnv(): string | undefined {
+export function getEscrowAddressFromEnv(): string {
   const value = process.env.ESCROW_ADDRESS?.trim();
-  return value ? value : undefined;
+  return value || CHAIN_CONFIG.escrowAddress;
 }
 
 export function getClaudeApiKey(): string | undefined {
