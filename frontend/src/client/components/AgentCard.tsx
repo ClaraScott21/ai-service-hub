@@ -1,6 +1,6 @@
 import type { AgentProfile } from "@shared/types";
 import { CHAIN_CONFIG } from "@shared/types";
-import { formatUsdcPrice } from "../lib/format";
+import { formatUsdcPrice } from "../../lib/format";
 
 export function AgentCard({ agent }: { agent: AgentProfile }) {
   return (

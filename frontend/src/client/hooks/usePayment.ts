@@ -6,7 +6,7 @@ import {
   paymentErrorText,
   readSavedCreateTx,
   type PaymentProgress,
-} from "../lib/payment";
+} from "../../lib/payment";
 import { taskQueryKey } from "./useTask";
 
 const PAYMENT_KEY = ["payment"] as const;

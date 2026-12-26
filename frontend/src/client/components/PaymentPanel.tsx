@@ -1,11 +1,11 @@
 import type { TaskRecord } from "@shared/types";
-import { ESCROW_ADDRESS } from "../config/escrow";
+import { ESCROW_ADDRESS } from "../../config/escrow";
 import { usePayment } from "../hooks/usePayment";
-import { useWallet } from "../hooks/useWallet";
-import { formatUsdcPrice } from "../lib/format";
-import type { PaymentStep } from "../lib/payment";
-import { ErrorMessage } from "./ErrorMessage";
-import { ExplorerLink } from "./ExplorerLink";
+import { useWallet } from "../../hooks/useWallet";
+import { formatUsdcPrice } from "../../lib/format";
+import type { PaymentStep } from "../../lib/payment";
+import { ErrorMessage } from "../../components/ErrorMessage";
+import { ExplorerLink } from "../../components/ExplorerLink";
 
 const STEP_TEXT: Record<PaymentStep, string> = {
   checking: "Checking your wallet and any earlier payment…",
