@@ -1,4 +1,4 @@
-import { formatUnits } from "viem";
+import { formatUnits, parseUnits } from "viem";
 import { CHAIN_CONFIG } from "@shared/types";
 
 function formatAmount(value: bigint, decimals: number, maxDigits: number): string {
@@ -19,4 +19,17 @@ export function formatUsdc(baseUnits: bigint): string {
 export function formatEth(wei: bigint): string {
   const { decimals, symbol } = CHAIN_CONFIG.nativeCurrency;
   return `${formatAmount(wei, decimals, 5)} ${symbol}`;
+}
+
+/** Exact price from an API base-unit string. "2500000" becomes "2.5 USDC". */
+export function formatUsdcPrice(baseUnits: string): string {
+  return `${formatUnits(BigInt(baseUnits), CHAIN_CONFIG.usdcDecimals)} ${CHAIN_CONFIG.usdcSymbol}`;
+}
+
+/** Typed USDC amount to a base-unit string, or null if it is not a valid amount above zero. */
+export function parseUsdcInput(text: string): string | null {
+  const value = text.trim();
+  if (!/^\d+(\.\d{1,6})?$/.test(value)) return null;
+  const baseUnits = parseUnits(value, CHAIN_CONFIG.usdcDecimals);
+  return baseUnits > 0n ? baseUnits.toString() : null;
 }

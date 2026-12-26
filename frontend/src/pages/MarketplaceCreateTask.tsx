@@ -1,67 +1,182 @@
-import { FormEvent, useEffect, useState } from "react";
-import { api } from "../api/client";
-import type { AgentProfile } from "@shared/types";
-import { CHAIN_CONFIG } from "@shared/types";
+import { FormEvent, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { PlanTaskRequest } from "@shared/types";
+import { api, ApiRequestError } from "../api/client";
+import { AgentCard } from "../components/AgentCard";
+import { ErrorMessage } from "../components/ErrorMessage";
+import { PlanSummary } from "../components/PlanSummary";
+import { useCurrentTask } from "../context/CurrentTaskContext";
+import { useAgents } from "../hooks/useAgents";
+import { taskQueryKey, useTask } from "../hooks/useTask";
+import { useWallet } from "../hooks/useWallet";
+import { formatUsdcPrice, parseUsdcInput } from "../lib/format";
+
+const FIELD_CLASS = "mt-1 w-full rounded border border-slate-700 bg-slate-900 p-3";
+
+function planErrorText(error: Error): string {
+  if (error instanceof ApiRequestError && error.code === "BUDGET_TOO_LOW") {
+    // The backend message uses base units, so show the same numbers as USDC.
+    const details = error.details as { quotedPriceUsdc?: string; budgetUsdc?: string } | undefined;
+    if (details?.quotedPriceUsdc && details.budgetUsdc) {
+      return `This task costs ${formatUsdcPrice(details.quotedPriceUsdc)}, but your budget is ${formatUsdcPrice(details.budgetUsdc)}. Raise your budget and try again.`;
+    }
+  }
+  return error instanceof ApiRequestError ? `${error.message} (${error.code})` : error.message;
+}
 
 export function MarketplaceCreateTask() {
-  const [agents, setAgents] = useState<AgentProfile[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const wallet = useWallet();
+  const { taskId, setTaskId } = useCurrentTask();
+  const agents = useAgents();
+  const currentTask = useTask(taskId);
+
   const [description, setDescription] = useState(
     "Build me an online shoe store with product listings, a shopping cart, and checkout."
   );
+  const [budget, setBudget] = useState("");
+  const [criteria, setCriteria] = useState("");
+  const [isConfirmed, setIsConfirmed] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  useEffect(() => {
-    api
-      .listAgents()
-      .then((res) => setAgents(res.agents))
-      .catch((err: Error) => setError(err.message));
-  }, []);
+  const plan = useMutation({
+    mutationFn: (request: PlanTaskRequest) => api.planTask(request),
+    onSuccess: ({ task }) => {
+      queryClient.setQueryData(taskQueryKey(task.id), task);
+      setTaskId(task.id);
+    },
+  });
+
+  const allAgentsPrice = agents.data
+    ?.reduce((total, agent) => total + BigInt(agent.priceUsdc), 0n)
+    .toString();
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    setError(
-      "Task planning is not wired yet. Member 2 should call api.planTask after the backend implements POST /api/tasks/plan."
-    );
+    if (plan.isPending) return;
+    plan.reset();
+    setFormError(null);
+
+    const budgetUsdc = parseUsdcInput(budget);
+    if (!wallet.address) return setFormError("Connect your wallet first.");
+    if (!description.trim()) return setFormError("Describe your task.");
+    if (!budgetUsdc) {
+      return setFormError("Enter a budget above 0, with up to 6 decimals. Example: 6 or 6.5");
+    }
+    if (!criteria.trim()) return setFormError("Add at least one acceptance criterion.");
+    if (!isConfirmed) return setFormError("Tick the box to confirm how the work will be judged.");
+
+    plan.mutate({
+      clientWallet: wallet.address,
+      description: description.trim(),
+      budgetUsdc,
+      acceptanceCriteria: criteria.trim(),
+    });
   }
 
+  const errorText = formError ?? (plan.error ? planErrorText(plan.error) : null);
+
   return (
-    <section className="space-y-6">
-      <div>
-        <h2 className="text-xl font-semibold">Marketplace / Create Task</h2>
-        <p className="text-slate-400 text-sm">
-          Starter shell. Load live agents from GET /api/agents. Do not invent agent cards.
+    <div className="mx-auto max-w-5xl space-y-8">
+      <section className="space-y-3">
+        <h2 className="text-xl font-semibold">Marketplace</h2>
+        {agents.isPending ? <p className="text-sm text-slate-400">Loading agents…</p> : null}
+        {agents.error ? <ErrorMessage>{agents.error.message}</ErrorMessage> : null}
+        {agents.data?.length === 0 ? (
+          <p className="text-sm text-slate-400">The backend returned no agents.</p>
+        ) : null}
+        <div className="grid gap-3 md:grid-cols-2">
+          {agents.data?.map((agent) => <AgentCard key={agent.id} agent={agent} />)}
+        </div>
+      </section>
+
+      <form onSubmit={onSubmit} className="max-w-2xl space-y-4" noValidate>
+        <h3 className="text-lg font-semibold">Create a task</h3>
+        <fieldset disabled={plan.isPending} className="space-y-4 disabled:opacity-60">
+          <label className="block text-sm">
+            Task
+            <textarea
+              className={FIELD_CLASS}
+              rows={3}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+            />
+          </label>
+          <label className="block text-sm">
+            Budget (USDC)
+            <input
+              className={FIELD_CLASS}
+              inputMode="decimal"
+              placeholder="Example: 6"
+              value={budget}
+              onChange={(event) => setBudget(event.target.value)}
+            />
+            {allAgentsPrice && agents.data?.length ? (
+              <span className="mt-1 block text-xs text-slate-400">
+                Hiring all {agents.data.length} agents costs {formatUsdcPrice(allAgentsPrice)}.
+              </span>
+            ) : null}
+          </label>
+          <label className="block text-sm">
+            Acceptance criteria (one per line)
+            <textarea
+              className={FIELD_CLASS}
+              rows={5}
+              placeholder={
+                "Example:\nThe store shows products with prices\nI can add a product to the cart"
+              }
+              value={criteria}
+              onChange={(event) => {
+                setCriteria(event.target.value);
+                // The client must confirm the list again after changing it.
+                setIsConfirmed(false);
+              }}
+            />
+          </label>
+          <label className="flex items-start gap-3 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={isConfirmed}
+              onChange={(event) => setIsConfirmed(event.target.checked)}
+            />
+            Your work will be judged only by this list
+          </label>
+          <button
+            className="rounded bg-cyan-500 px-4 py-2 font-medium text-slate-950"
+            type="submit"
+          >
+            {plan.isPending ? "Planning…" : "Plan task"}
+          </button>
+        </fieldset>
+        {errorText ? <ErrorMessage>{errorText}</ErrorMessage> : null}
+        <p className="text-xs text-slate-400">
+          Planning is free and does not move USDC.
+          {taskId ? " A new plan replaces the current task on this screen." : ""}
         </p>
-      </div>
-      {error ? <p className="text-amber-300 text-sm">{error}</p> : null}
-      <div className="grid gap-3 md:grid-cols-2">
-        {agents.map((agent) => (
-          <article key={agent.id} className="rounded border border-slate-800 bg-slate-950 p-4">
-            <h3 className="font-medium">{agent.name}</h3>
-            <p className="text-sm text-slate-400">{agent.description}</p>
-            <p className="text-xs text-slate-500 mt-2">
-              {agent.category} · {agent.priceUsdc} USDC base units · {agent.walletAddress}
-            </p>
-          </article>
-        ))}
-      </div>
-      <form onSubmit={onSubmit} className="space-y-3 max-w-2xl">
-        <label className="block text-sm">
-          Task description
-          <textarea
-            className="mt-1 w-full rounded bg-slate-900 border border-slate-700 p-3"
-            rows={4}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </label>
-        <p className="text-xs text-slate-500">
-          Client demo wallet: {CHAIN_CONFIG.demoWallets.client}. Payment token: USDC{" "}
-          {CHAIN_CONFIG.usdcAddress}.
-        </p>
-        <button className="rounded bg-cyan-500 px-4 py-2 text-slate-950 font-medium" type="submit">
-          Plan task
-        </button>
       </form>
-    </section>
+
+      {currentTask.isLoading ? (
+        <p className="text-sm text-slate-400">Loading your current task…</p>
+      ) : null}
+      {taskId && currentTask.error ? (
+        <div className="space-y-2">
+          <ErrorMessage>{`Could not load the current task. ${currentTask.error.message}`}</ErrorMessage>
+          <button
+            className="rounded bg-slate-800 px-3 py-2 text-sm"
+            onClick={() => setTaskId(null)}
+          >
+            Clear current task
+          </button>
+        </div>
+      ) : null}
+      {currentTask.data ? (
+        <PlanSummary
+          task={currentTask.data}
+          agents={agents.data ?? []}
+          connectedAddress={wallet.address}
+        />
+      ) : null}
+    </div>
   );
 }

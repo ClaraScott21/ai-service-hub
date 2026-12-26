@@ -1,4 +1,5 @@
 import type {
+  ApiError,
   ApproveTaskRequest,
   ApproveTaskResponse,
   ConfirmFundedRequest,
@@ -16,19 +17,40 @@ import type {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:3001";
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
-    ...init,
-  });
+/** An error from the backend, with its code (for example "LLM_NOT_CONFIGURED"). */
+export class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly details?: unknown
+  ) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
 
-  const body = (await response.json()) as T | { error?: string };
-  if (!response.ok) {
-    const message =
-      typeof body === "object" && body && "error" in body && body.error
-        ? body.error
-        : `Request failed: ${response.status}`;
-    throw new Error(message);
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+      ...init,
+    });
+  } catch {
+    throw new ApiRequestError(
+      `Cannot reach the backend at ${API_BASE}. Check that it is running.`,
+      "NETWORK_ERROR"
+    );
+  }
+
+  const body = (await response.json().catch(() => null)) as T | Partial<ApiError> | null;
+  if (!response.ok || body === null) {
+    const apiError = (body ?? {}) as Partial<ApiError>;
+    throw new ApiRequestError(
+      apiError.error || `Request failed: ${response.status}`,
+      apiError.code || "UNKNOWN",
+      apiError.details
+    );
   }
   return body as T;
 }
