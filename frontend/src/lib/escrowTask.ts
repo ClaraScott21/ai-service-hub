@@ -81,8 +81,9 @@ export function hasDispute(task: OnChainTask): boolean {
   return BigInt(task.disputedBy) !== 0n;
 }
 
+/** The Kleros testnet site needs the "#". Without it, the page is not found. */
 export function klerosCaseUrl(disputeId: string): string {
-  return `${CHAIN_CONFIG.klerosCourtUrl}/cases/${disputeId}`;
+  return `${CHAIN_CONFIG.klerosCourtUrl}/#/cases/${disputeId}`;
 }
 
 export function rulingText(ruling: number): string {
