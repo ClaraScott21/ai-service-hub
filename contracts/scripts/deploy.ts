@@ -7,6 +7,7 @@ const ARBITRUM_SEPOLIA = {
   usdc: "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d",
   klerosCore: "0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479",
   evidenceModule: "0xA88A9a25cE7f1d8b3941dA3b322Ba91D009E1397",
+  disputeTemplateRegistry: "0xe763d31Cb096B4bc7294012B78FC7F148324ebcb",
   explorer: "https://sepolia.arbiscan.io",
 };
 
@@ -29,7 +30,8 @@ async function main() {
   const escrow = await Factory.deploy(
     ARBITRUM_SEPOLIA.usdc,
     ARBITRUM_SEPOLIA.klerosCore,
-    ARBITRUM_SEPOLIA.evidenceModule
+    ARBITRUM_SEPOLIA.evidenceModule,
+    ARBITRUM_SEPOLIA.disputeTemplateRegistry
   );
   await escrow.waitForDeployment();
 
@@ -47,12 +49,15 @@ async function main() {
     usdc: ARBITRUM_SEPOLIA.usdc,
     klerosCore: ARBITRUM_SEPOLIA.klerosCore,
     evidenceModule: ARBITRUM_SEPOLIA.evidenceModule,
+    disputeTemplateRegistry: ARBITRUM_SEPOLIA.disputeTemplateRegistry,
     abi: artifact.abi,
   };
   fs.writeFileSync(outFile, JSON.stringify(payload, null, 2));
 
   const cost = await escrow.getArbitrationCost();
+  const templateId = await escrow.templateId();
   console.log("AgentTrustEscrow deployed:", address);
+  console.log("Registered Kleros templateId:", templateId.toString());
   console.log("Live arbitration cost (wei):", cost.toString());
   console.log("Wrote ABI:", outFile);
   console.log("Arbiscan:", `${ARBITRUM_SEPOLIA.explorer}/address/${address}`);
