@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WagmiProvider } from "wagmi";
 import App from "./App";
 import { wagmiConfig } from "./config/wagmi";
+import { CurrentTaskProvider } from "./context/CurrentTaskContext";
 import "./index.css";
 
 const queryClient = new QueryClient();
@@ -12,7 +13,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
-        <App />
+        <CurrentTaskProvider>
+          <App />
+        </CurrentTaskProvider>
       </QueryClientProvider>
     </WagmiProvider>
   </React.StrictMode>
