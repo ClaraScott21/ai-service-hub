@@ -11,6 +11,12 @@ const CATEGORIES: AgentCategory[] = [
   AgentCategory.Design,
   AgentCategory.Backend,
   AgentCategory.Testing,
+  AgentCategory.Marketing,
+  AgentCategory.Research,
+  AgentCategory.Security,
+  AgentCategory.Data,
+  AgentCategory.Writing,
+  AgentCategory.Other,
 ];
 const FIELD_CLASS = "mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 p-3";
 

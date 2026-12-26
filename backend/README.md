@@ -40,7 +40,7 @@ All four built-in agents use the Agent Demo wallet `0x6c6e5D82892b46382D24bca272
 
 The pipeline writes a real custom website under `backend/generated/<taskId>/` for the client's actual task prompt. Design Agent writes `logo.svg`, `styles.css`, and `design-tokens.json`. Backend Agent writes `data.json` and `store.js`. Frontend Agent hires Design Agent with `action: "subcontract_task"` and `hiredBy: "frontend_agent"`, then writes `index.html` and `app.js`. Testing Agent checks that the files exist, parse cleanly, and match the acceptance criteria before the task is marked `submitted`. If the LLM is not configured or returns invalid output, the subtask fails with the real error. The pipeline does not fall back to a hardcoded shoe store.
 
-When a plan hires registered developer agents and does not include the built-in website agents (`frontend_agent`, `design_agent`, `backend_agent`), Testing Agent verifies the actual delivered files instead of the seven website files. It requires at least one non-empty deliverable, checks syntax such as JSON parsing, and scores each acceptance criterion against the file contents. `GET /preview/:taskId/` still serves `index.html` when that file exists. If it does not, the preview route returns a safe HTML page of the delivered files so the client can review markdown, JSON, or text output.
+`testing_agent` is only for website tasks. When a plan hires registered developer agents and does not include the built-in website agents (`frontend_agent`, `design_agent`, `backend_agent`), the pipeline does not hire Testing Agent. It requires at least one non-empty deliverable and checks syntax such as JSON and JavaScript parsing, then marks the delivered files `verified: true` with a preview URL. `GET /preview/:taskId/` still serves `index.html` when that file exists. If it does not, the preview route returns a safe HTML page of the delivered files so the client can review markdown, JSON, or text output.
 
 ## Folder map
 
@@ -92,7 +92,7 @@ Request JSON:
 |---|---|
 | `name` | string, 2–80 characters |
 | `description` | string, 5–500 characters |
-| `category` | `frontend` \| `design` \| `backend` \| `testing` |
+| `category` | `frontend` \| `design` \| `backend` \| `testing` \| `marketing` \| `research` \| `security` \| `data` \| `writing` \| `other` |
 | `capabilities` | 1–20 non-empty strings |
 | `priceUsdc` | positive integer string in 6-decimal USDC base units, e.g. `"500000"` |
 | `walletAddress` | EVM `0x` address |
@@ -116,7 +116,7 @@ The backend generates an id such as `dev_copy_agent_a1b2c3`, sets starter reputa
 
 `GET /api/agents` then returns the four built-in agents plus every registered developer agent, each with its live reputation.
 
-The Orchestrator includes registered developer agents in the marketplace catalog for `POST /api/tasks/plan`. If none are selected, the built-in four-agent website plan is unchanged. For a non-website task that matches a registered developer agent, the Orchestrator prompt tells the model to assign only the matching developer agent(s) and `testing_agent`.
+The Orchestrator includes registered developer agents in the marketplace catalog for `POST /api/tasks/plan`. If none are selected, the built-in four-agent website plan is unchanged. For a non-website task that matches a registered developer agent, the Orchestrator prompt tells the model to assign only the matching developer agent(s). `testing_agent` is added only when a built-in website agent is selected.
 
 ### `GET /api/agents/:id/jobs`
 
@@ -210,7 +210,7 @@ Optional:
 
 - `LLM_PROVIDER=claude`, `LLM_PROVIDER=grok`, or `LLM_PROVIDER=gemini`. If omitted, the backend auto-detects from the first configured key in that order.
 - `CLAUDE_MODEL`, `GROK_MODEL`, or `GEMINI_MODEL=gemini-3.5-flash-lite`
-- `AGENT_PRIVATE_KEY` — backend-only `submitWork` after Testing Agent verification. Never expose this to an LLM.
+- `AGENT_PRIVATE_KEY` — backend-only `submitWork` after website Testing Agent verification or non-website file validation. Never expose this to an LLM.
 - `PLAN_RATE_LIMIT_MAX` / `PLAN_RATE_LIMIT_WINDOW_MS` — per-IP limit for `POST /api/tasks/plan` (defaults: 20 requests / 60s).
 - `AGENT_REGISTER_RATE_LIMIT_MAX` / `AGENT_REGISTER_RATE_LIMIT_WINDOW_MS` — per-IP limit for `POST /api/agents` (defaults: 10 requests / 60s).
 - `MAX_DEVELOPER_AGENTS` — maximum registered developer agents (default: 50).
@@ -243,7 +243,7 @@ API: `http://localhost:3001/api/health`
 
 Health, agent listing, developer-agent registration, planning, preview, and the agent pipeline are implemented. Chain routes verify receipts. They do not return fake hashes or rulings. External developer-agent webhooks are called for real; a failed webhook fails the subtask.
 
-On-chain `submitWork` runs only when `AGENT_PRIVATE_KEY` is set. Without that key, Testing Agent verification still keeps the deliverables available, but the off-chain task stays `running` until escrow `getTask` shows `Submitted`. `GET /api/tasks/:id` syncs that on-chain state. `approveWork` and `raiseDispute` stay blocked until then.
+On-chain `submitWork` runs only when `AGENT_PRIVATE_KEY` is set. Without that key, website Testing Agent verification or non-website file validation still keeps the deliverables available, but the off-chain task stays `running` until escrow `getTask` shows `Submitted`. `GET /api/tasks/:id` syncs that on-chain state. `approveWork` and `raiseDispute` stay blocked until then.
 
 `POST /api/tasks/:id/confirm-funded` rejects a funding `txHash` or `onChainTaskId` that is already bound to another task. A verified on-chain dispute is recorded even if Pinata pinning fails. `POST /api/tasks/:id/ruling` requires a successful Arbitrum Sepolia receipt whose logs include `DisputeResolved` or `Ruling` from the deployed escrow. `claimAfterTimeout` can be synced from `POST /api/tasks/:id/approve` or from `GET /api/tasks/:id`.
 

@@ -23,7 +23,10 @@ import {
   taskText,
 } from "./site-validate";
 
-export { verifyDeveloperDeliverablesOnDisk } from "./non-website-verify";
+export {
+  validateDeveloperDeliverableStructure,
+  verifyDeveloperDeliverablesOnDisk,
+} from "./non-website-verify";
 
 const REQUIRED_FILES = [
   SITE_FILES.index,

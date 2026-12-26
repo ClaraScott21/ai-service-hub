@@ -21,12 +21,26 @@ import { requireUsdcAmount } from "../validation";
 const agentWallet = CHAIN_CONFIG.demoWallets.agent;
 const DEVELOPER_AGENTS_FILE = path.join(DATA_ROOT, "developer-agents.json");
 
-const REGISTERABLE_CATEGORIES = new Set<string>([
+const REGISTERABLE_CATEGORIES = [
   AgentCategory.Frontend,
   AgentCategory.Design,
   AgentCategory.Backend,
   AgentCategory.Testing,
-]);
+  AgentCategory.Marketing,
+  AgentCategory.Research,
+  AgentCategory.Security,
+  AgentCategory.Data,
+  AgentCategory.Writing,
+  AgentCategory.Other,
+] as const;
+
+const REGISTERABLE_CATEGORY_SET = new Set<string>(REGISTERABLE_CATEGORIES);
+
+function formatRegisterableCategories(): string {
+  const labels = [...REGISTERABLE_CATEGORIES];
+  const last = labels.pop();
+  return last ? `${labels.join(", ")}, or ${last}` : "";
+}
 
 const BASE_AGENTS: Omit<AgentProfile, "reputation" | "status">[] = [
   {
@@ -59,7 +73,7 @@ const BASE_AGENTS: Omit<AgentProfile, "reputation" | "status">[] = [
   {
     id: "testing_agent",
     name: "Testing Agent",
-    description: "Checks that generated website files or developer-agent deliverables exist, parse cleanly, and match the acceptance criteria.",
+    description: "Checks that generated website files exist, parse cleanly, and match the acceptance criteria.",
     category: AgentCategory.Testing,
     capabilities: ["verification", "preview", "acceptance-criteria"],
     priceUsdc: "1000000",
@@ -242,11 +256,11 @@ function parseCapabilities(value: unknown): string[] {
 }
 
 function parseCategory(value: unknown): AgentCategory {
-  if (typeof value !== "string" || !REGISTERABLE_CATEGORIES.has(value)) {
+  if (typeof value !== "string" || !REGISTERABLE_CATEGORY_SET.has(value)) {
     throw new HttpError(
       400,
       "INVALID_REQUEST",
-      "category must be frontend, design, backend, or testing"
+      `category must be ${formatRegisterableCategories()}`
     );
   }
   return value as AgentCategory;

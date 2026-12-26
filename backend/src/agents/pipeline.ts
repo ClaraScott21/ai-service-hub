@@ -14,6 +14,7 @@ import { runExternalAgentWebhook } from "../services/externalAgent";
 import { runBackendAgent } from "./backend-agent";
 import { runFrontendAgent } from "./frontend";
 import { recordMessage } from "./messages";
+import { validateDeveloperDeliverableStructure } from "./non-website-verify";
 import { getAgentEndpointUrl, isPreRegisteredAgentId, setAgentBusy } from "./registry";
 import { runTestingAgent } from "./testing";
 
@@ -42,7 +43,8 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
 
   try {
     task = taskStore.set({ ...task, status: TaskStatus.Running });
-    const starterAgent = selected.find((agentId) => agentId !== "testing_agent") || "testing_agent";
+    const starterAgent =
+      selected.find((agentId) => agentId !== "testing_agent") || selected[0] || "testing_agent";
     recordMessage({
       taskId,
       fromAgent: "orchestrator",
@@ -163,32 +165,67 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
       }
     }
 
-    task = taskStore.set(updateSubtask(task, "testing_agent", SubtaskStatus.Running));
-    const { deliverable, report } = await runTestingAgent(taskId);
-    task = taskStore.get(taskId)!;
+    const previewUri = `${getPublicBaseUrl()}/preview/${taskId}/`;
+    let verificationSummary = "Deliverables passed Testing Agent verification";
 
-    if (!report.passed) {
-      reputationStore.adjust(selected, -5);
-      return taskStore.set({
-        ...updateSubtask(task, "testing_agent", SubtaskStatus.Failed, deliverable),
-        deliverables: [...task.deliverables, deliverable],
-        status: TaskStatus.Failed,
+    if (selected.includes("testing_agent")) {
+      task = taskStore.set(updateSubtask(task, "testing_agent", SubtaskStatus.Running));
+      const { deliverable, report } = await runTestingAgent(taskId);
+      task = taskStore.get(taskId)!;
+
+      if (!report.passed) {
+        reputationStore.adjust(selected, -5);
+        return taskStore.set({
+          ...updateSubtask(task, "testing_agent", SubtaskStatus.Failed, deliverable),
+          deliverables: [...task.deliverables, deliverable],
+          status: TaskStatus.Failed,
+        });
+      }
+
+      const verifiedDeliverables = [...task.deliverables, deliverable].map((item) => ({
+        ...item,
+        verified: true,
+        previewUrl: previewUri,
+      }));
+
+      task = taskStore.set({
+        ...updateSubtask(task, "testing_agent", SubtaskStatus.Completed, deliverable),
+        deliverables: verifiedDeliverables,
+        status: TaskStatus.Running,
+        metadataUri: previewUri,
+      });
+    } else {
+      const validation = validateDeveloperDeliverableStructure(taskId);
+      if (!validation.passed) {
+        recordMessage({
+          taskId,
+          fromAgent: "orchestrator",
+          toAgent: "client",
+          action: "pipeline_failed",
+          status: "failed",
+          summary: validation.detail,
+        });
+        reputationStore.adjust(selected, -5);
+        return taskStore.set({
+          ...task,
+          status: TaskStatus.Failed,
+        });
+      }
+
+      verificationSummary = "Deliverables passed file validation";
+      const verifiedDeliverables = task.deliverables.map((item) => ({
+        ...item,
+        verified: true,
+        previewUrl: previewUri,
+      }));
+      task = taskStore.set({
+        ...task,
+        deliverables: verifiedDeliverables,
+        status: TaskStatus.Running,
+        metadataUri: previewUri,
       });
     }
 
-    const previewUri = `${getPublicBaseUrl()}/preview/${taskId}/`;
-    const verifiedDeliverables = [...task.deliverables, deliverable].map((item) => ({
-      ...item,
-      verified: true,
-      previewUrl: item.previewUrl || previewUri,
-    }));
-
-    task = taskStore.set({
-      ...updateSubtask(task, "testing_agent", SubtaskStatus.Completed, deliverable),
-      deliverables: verifiedDeliverables,
-      status: TaskStatus.Running,
-      metadataUri: previewUri,
-    });
     reputationStore.adjust(selected, 2);
 
     if (!task.escrowAddress || !task.onChainTaskId) {
@@ -198,8 +235,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
         toAgent: "client",
         action: "submit_work_pending",
         status: "pending",
-        summary:
-          "Deliverables passed Testing Agent verification, but the task is missing escrow funding data so on-chain submitWork cannot be confirmed. approveWork and raiseDispute would revert until submitWork lands.",
+        summary: `${verificationSummary}, but the task is missing escrow funding data so on-chain submitWork cannot be confirmed. approveWork and raiseDispute would revert until submitWork lands.`,
       });
       return task;
     }
@@ -243,8 +279,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
       toAgent: "client",
       action: "submit_work_pending",
       status: "pending",
-      summary:
-        "Deliverables passed Testing Agent verification, but on-chain submitWork has not landed yet. approveWork and raiseDispute will revert until the agent wallet submits work on Arbitrum Sepolia.",
+      summary: `${verificationSummary}, but on-chain submitWork has not landed yet. approveWork and raiseDispute will revert until the agent wallet submits work on Arbitrum Sepolia.`,
       evidence: [
         submitError ||
           "AGENT_PRIVATE_KEY is missing or submitWork was not confirmed on-chain.",
