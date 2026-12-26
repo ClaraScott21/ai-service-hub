@@ -36,7 +36,7 @@ export async function sql<T = Record<string, unknown>>(
     cache.dbPool ??= new pg.Pool({
       connectionString: url,
       max: 5,
-      ssl: url.includes("localhost") ? undefined : { rejectUnauthorized: false },
+      ssl: url.includes("localhost") || url.includes("127.0.0.1") ? undefined : { rejectUnauthorized: true },
     });
     return (await cache.dbPool.query(text, params)).rows as T[];
   }

@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import {
   getConfirmFundedRateLimitMax,
+  getPlanRateLimitDailyMax,
   getPlanRateLimitGlobalMax,
   getPlanRateLimitMax,
   getPlanRateLimitWindowMs,
@@ -59,6 +60,12 @@ export function planRateLimit(req: Request, res: Response, next: NextFunction): 
   const global = hit("plan:global", getPlanRateLimitGlobalMax(), windowMs, now);
   if (global.limited) {
     reject(res, global.retryAfterSec, getPlanRateLimitGlobalMax(), windowMs, "Too many plan requests.");
+    return;
+  }
+  const dailyWindowMs = 24 * 60 * 60 * 1000;
+  const daily = hit("plan:daily", getPlanRateLimitDailyMax(), dailyWindowMs, now);
+  if (daily.limited) {
+    reject(res, daily.retryAfterSec, getPlanRateLimitDailyMax(), dailyWindowMs, "Too many plan requests today.");
     return;
   }
   next();

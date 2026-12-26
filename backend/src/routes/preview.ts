@@ -18,6 +18,18 @@ function fileExists(filePath: string): boolean {
   return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
 }
 
+const PREVIEW_CSP =
+  "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads";
+
+function setPreviewHeaders(res: import("express").Response, contentType: string): void {
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  // Keep agent HTML/JS/SVG on a unique origin so it cannot read the app's localStorage.
+  res.setHeader("Content-Security-Policy", PREVIEW_CSP);
+}
+
 async function servePreview(taskIdParam: string, relativePath: string, res: import("express").Response) {
   try {
     const taskId = requireTaskId(taskIdParam);
@@ -41,9 +53,7 @@ async function servePreview(taskIdParam: string, relativePath: string, res: impo
       if (!fileExists(filePath)) {
         const html = renderDeliverablePreviewHtml(task);
         if (html) {
-          res.setHeader("Content-Type", "text/html; charset=utf-8");
-          res.setHeader("X-Content-Type-Options", "nosniff");
-          res.setHeader("Cache-Control", "no-store");
+          setPreviewHeaders(res, "text/html; charset=utf-8");
           res.send(html);
           return;
         }
@@ -59,9 +69,7 @@ async function servePreview(taskIdParam: string, relativePath: string, res: impo
       throw new HttpError(400, "PATH_TRAVERSAL", "Path traversal is not allowed");
     }
 
-    res.setHeader("Content-Type", contentTypeFor(filePath));
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Cache-Control", "no-store");
+    setPreviewHeaders(res, contentTypeFor(filePath));
     fs.createReadStream(filePath).pipe(res);
   } catch (error) {
     sendError(res, error);

@@ -33,6 +33,8 @@ describe("GET /preview/:taskId", () => {
     const html = await response.text();
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type") || "", /text\/html/);
+    assert.match(response.headers.get("content-security-policy") || "", /sandbox/);
+    assert.equal((response.headers.get("content-security-policy") || "").includes("allow-same-origin"), false);
     assert.match(html, /logo\.svg/);
     assert.match(html, /styles\.css/);
   });

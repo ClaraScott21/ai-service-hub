@@ -208,6 +208,10 @@ function getPlanRateLimitWindowMs() {
   const parsed = Number(process.env.PLAN_RATE_LIMIT_WINDOW_MS);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 6e4;
 }
+function getPlanRateLimitDailyMax() {
+  const parsed = Number(process.env.PLAN_RATE_LIMIT_DAILY_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 200;
+}
 function getExternalAgentTimeoutMs() {
   const parsed = Number(process.env.EXTERNAL_AGENT_TIMEOUT_MS);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 12e4;
@@ -295,7 +299,7 @@ async function sql(text, params = []) {
     cache.dbPool ??= new import_pg.default.Pool({
       connectionString: url,
       max: 5,
-      ssl: url.includes("localhost") ? void 0 : { rejectUnauthorized: false }
+      ssl: url.includes("localhost") || url.includes("127.0.0.1") ? void 0 : { rejectUnauthorized: true }
     });
     return (await cache.dbPool.query(text, params)).rows;
   }
@@ -496,6 +500,8 @@ async function restoreTaskDeliverableFiles(taskId) {
 
 // backend/src/services/externalAgent.ts
 var import_promises2 = __toESM(require("node:dns/promises"));
+var import_node_http = __toESM(require("node:http"));
+var import_node_https = __toESM(require("node:https"));
 var import_node_net = __toESM(require("node:net"));
 
 // backend/src/paths.ts
@@ -723,6 +729,9 @@ async function assertSafeEndpointUrl(raw) {
     rejectUrl("endpointUrl must use https unless it is http://localhost or http://127.0.0.1");
   }
   if (local) {
+    if ((process.env.CURSOR_APP_ID?.trim() ?? "") !== "") {
+      rejectUrl("endpointUrl must be a public https URL");
+    }
     return parsed;
   }
   if (import_node_net.default.isIP(hostname)) {
@@ -838,33 +847,90 @@ function writeExternalAgentFiles(taskId, files) {
   }
   return written;
 }
+async function resolvePinnedAddress(url) {
+  const hostname = stripBrackets(url.hostname);
+  if (import_node_net.default.isIP(hostname)) {
+    return { address: hostname, family: import_node_net.default.isIP(hostname) };
+  }
+  const addresses = await import_promises2.default.lookup(hostname, { all: true, verbatim: true });
+  if (addresses.length === 0) {
+    rejectUrl("endpointUrl hostname could not be resolved");
+  }
+  for (const entry of addresses) {
+    if (!isLocalDevHost(hostname) && (isLocalDevHost(entry.address) || isBlockedIp(entry.address))) {
+      rejectUrl("endpointUrl must not resolve to a private, link-local, or metadata address");
+    }
+  }
+  const chosen = addresses[0];
+  return { address: chosen.address, family: chosen.family };
+}
+function postPinnedWebhook(url, pinned, body, timeoutMs) {
+  const transport = url.protocol === "https:" ? import_node_https.default : import_node_http.default;
+  const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
+  return new Promise((resolve, reject2) => {
+    const request = transport.request(
+      {
+        protocol: url.protocol,
+        hostname: pinned.address,
+        family: pinned.family,
+        port,
+        path: `${url.pathname}${url.search}`,
+        method: "POST",
+        servername: import_node_net.default.isIP(stripBrackets(url.hostname)) ? void 0 : url.hostname,
+        headers: {
+          host: url.host,
+          "content-type": "application/json",
+          accept: "application/json",
+          "content-length": Buffer.byteLength(body)
+        },
+        timeout: timeoutMs
+      },
+      (response) => {
+        const status = response.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          response.resume();
+          reject2(new Error("External agent webhook redirected"));
+          return;
+        }
+        const chunks = [];
+        let size = 0;
+        response.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > MAX_WEBHOOK_RESPONSE_BYTES) {
+            request.destroy();
+            reject2(new Error("External agent response exceeded the size limit"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        response.on("end", () => {
+          resolve({ status, text: Buffer.concat(chunks).toString("utf8") });
+        });
+      }
+    );
+    request.on("timeout", () => {
+      request.destroy();
+      const error = new Error(`External agent webhook timed out after ${timeoutMs}ms`);
+      error.name = "AbortError";
+      reject2(error);
+    });
+    request.on("error", reject2);
+    request.end(body);
+  });
+}
 async function callExternalAgentWebhook(endpointUrl, message, timeoutMs = getExternalAgentTimeoutMs()) {
   const safeUrl = await assertSafeEndpointUrl(endpointUrl);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const pinned = await resolvePinnedAddress(safeUrl);
+  const body = JSON.stringify(message);
   try {
-    const response = await fetch(safeUrl, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json"
-      },
-      body: JSON.stringify(message),
-      signal: controller.signal,
-      redirect: "error"
-    });
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.byteLength > MAX_WEBHOOK_RESPONSE_BYTES) {
-      throw new Error("External agent response exceeded the size limit");
-    }
-    const text = buffer.toString("utf8");
-    if (!response.ok) {
+    const response = await postPinnedWebhook(safeUrl, pinned, body, timeoutMs);
+    if (response.status < 200 || response.status >= 300) {
       throw new Error(
-        `External agent webhook returned HTTP ${response.status}${text ? `: ${text.slice(0, 300)}` : ""}`
+        `External agent webhook returned HTTP ${response.status}${response.text ? `: ${response.text.slice(0, 300)}` : ""}`
       );
     }
     try {
-      return JSON.parse(text);
+      return JSON.parse(response.text);
     } catch {
       throw new Error("External agent webhook returned invalid JSON");
     }
@@ -874,8 +940,6 @@ async function callExternalAgentWebhook(endpointUrl, message, timeoutMs = getExt
       throw new Error(`External agent webhook timed out after ${timeoutMs}ms`);
     }
     throw error instanceof Error ? error : new Error(String(error));
-  } finally {
-    clearTimeout(timer);
   }
 }
 async function runExternalAgentWebhook(input) {
@@ -1664,6 +1728,12 @@ function planRateLimit(req, res, next) {
     reject(res, global.retryAfterSec, getPlanRateLimitGlobalMax(), windowMs, "Too many plan requests.");
     return;
   }
+  const dailyWindowMs = 24 * 60 * 60 * 1e3;
+  const daily = hit("plan:daily", getPlanRateLimitDailyMax(), dailyWindowMs, now);
+  if (daily.limited) {
+    reject(res, daily.retryAfterSec, getPlanRateLimitDailyMax(), dailyWindowMs, "Too many plan requests today.");
+    return;
+  }
   next();
 }
 function confirmFundedRateLimit(req, res, next) {
@@ -2165,6 +2235,14 @@ function isRootPreviewRequest(relativePath) {
 function fileExists(filePath) {
   return import_fs8.default.existsSync(filePath) && import_fs8.default.statSync(filePath).isFile();
 }
+var PREVIEW_CSP = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads";
+function setPreviewHeaders(res, contentType) {
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Content-Security-Policy", PREVIEW_CSP);
+}
 async function servePreview(taskIdParam, relativePath, res) {
   try {
     const taskId = requireTaskId(taskIdParam);
@@ -2186,9 +2264,7 @@ async function servePreview(taskIdParam, relativePath, res) {
       if (!fileExists(filePath)) {
         const html = renderDeliverablePreviewHtml(task);
         if (html) {
-          res.setHeader("Content-Type", "text/html; charset=utf-8");
-          res.setHeader("X-Content-Type-Options", "nosniff");
-          res.setHeader("Cache-Control", "no-store");
+          setPreviewHeaders(res, "text/html; charset=utf-8");
           res.send(html);
           return;
         }
@@ -2201,9 +2277,7 @@ async function servePreview(taskIdParam, relativePath, res) {
     if (!import_path8.default.resolve(filePath).startsWith(root + import_path8.default.sep) && import_path8.default.resolve(filePath) !== root) {
       throw new HttpError(400, "PATH_TRAVERSAL", "Path traversal is not allowed");
     }
-    res.setHeader("Content-Type", contentTypeFor(filePath));
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Cache-Control", "no-store");
+    setPreviewHeaders(res, contentTypeFor(filePath));
     import_fs8.default.createReadStream(filePath).pipe(res);
   } catch (error) {
     sendError(res, error);
