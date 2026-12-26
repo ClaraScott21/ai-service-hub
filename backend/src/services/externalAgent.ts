@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import dns from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
@@ -350,6 +351,40 @@ function postPinnedWebhook(
     request.on("error", reject);
     request.end(body);
   });
+}
+
+const WEBHOOK_VERIFY_TIMEOUT_MS = 10_000;
+
+function webhookVerificationFailed(): never {
+  throw new HttpError(
+    400,
+    "WEBHOOK_VERIFICATION_FAILED",
+    "Endpoint must echo the verify_webhook challenge to confirm ownership"
+  );
+}
+
+export async function verifyExternalAgentWebhook(endpointUrl: string): Promise<void> {
+  const safeUrl = await assertSafeEndpointUrl(endpointUrl);
+  const challenge = randomBytes(16).toString("hex");
+  const pinned = await resolvePinnedAddress(safeUrl);
+  const body = JSON.stringify({ action: "verify_webhook", challenge });
+
+  try {
+    const response = await postPinnedWebhook(safeUrl, pinned, body, WEBHOOK_VERIFY_TIMEOUT_MS);
+    if (response.status !== 200) webhookVerificationFailed();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(response.text) as unknown;
+    } catch {
+      webhookVerificationFailed();
+    }
+    if (!parsed || typeof parsed !== "object" || (parsed as { challenge?: unknown }).challenge !== challenge) {
+      webhookVerificationFailed();
+    }
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    webhookVerificationFailed();
+  }
 }
 
 export async function callExternalAgentWebhook(

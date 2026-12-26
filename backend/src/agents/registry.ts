@@ -14,7 +14,7 @@ import {
 import { DATA_ROOT, getMaxDeveloperAgents } from "../config";
 import { HttpError } from "../errors";
 import { deleteDeveloperAgentRecord, persistDeveloperAgentsSnapshot } from "../persist";
-import { assertSafeEndpointUrl } from "../services/externalAgent";
+import { assertSafeEndpointUrl, verifyExternalAgentWebhook } from "../services/externalAgent";
 import { DEVELOPER_STARTER_REPUTATION, reputationStore } from "../store/reputation";
 import { requireUsdcAmount } from "../validation";
 
@@ -84,6 +84,7 @@ const BASE_AGENTS: Omit<AgentProfile, "reputation" | "status">[] = [
 export interface RegisteredDeveloperAgent {
   profile: Omit<AgentProfile, "reputation" | "status">;
   endpointUrl: string;
+  webhookVerified?: boolean;
 }
 
 export type ListedAgent = AgentProfile & { endpointUrl?: string };
@@ -135,6 +136,7 @@ function toStoredDeveloperAgent(record: RegisteredDeveloperAgent): RegisteredDev
       walletAddress: profile.walletAddress,
     },
     endpointUrl: record.endpointUrl,
+    webhookVerified: record.webhookVerified === true,
   };
 }
 
@@ -180,6 +182,17 @@ export function getDeveloperAgent(id: string): RegisteredDeveloperAgent | undefi
 
 export function getAgentEndpointUrl(id: string): string | undefined {
   return developerAgents.get(id)?.endpointUrl;
+}
+
+export function isDeveloperWebhookVerified(id: string): boolean {
+  return developerAgents.get(id)?.webhookVerified === true;
+}
+
+export function markDeveloperWebhookVerified(id: string): void {
+  const current = developerAgents.get(id);
+  if (!current) return;
+  developerAgents.set(id, { ...current, webhookVerified: true });
+  persistDeveloperAgents();
 }
 
 export function listDeveloperAgents(): RegisteredDeveloperAgent[] {
@@ -358,6 +371,7 @@ function allocateAgentId(name: string): string {
 
 export async function registerDeveloperAgent(body: unknown): Promise<ListedAgent> {
   const request = await parseRegisterAgentRequest(body);
+  await verifyExternalAgentWebhook(request.endpointUrl);
   const maxAgents = getMaxDeveloperAgents();
   if (developerAgents.size >= maxAgents) {
     throw new HttpError(
@@ -378,6 +392,7 @@ export async function registerDeveloperAgent(body: unknown): Promise<ListedAgent
       walletAddress: request.walletAddress,
     },
     endpointUrl: request.endpointUrl,
+    webhookVerified: true,
   };
   developerAgents.set(id, record);
   reputationStore.set(id, DEVELOPER_STARTER_REPUTATION);
@@ -406,6 +421,9 @@ export function getMutableDeveloperAgent(id: string): RegisteredDeveloperAgent {
 export async function updateDeveloperAgent(id: string, body: unknown): Promise<ListedAgent> {
   const current = requireMutableDeveloperAgent(id);
   const patch = await parseUpdateAgentRequest(body);
+  if (patch.endpointUrl !== undefined) {
+    await verifyExternalAgentWebhook(patch.endpointUrl);
+  }
   const next: RegisteredDeveloperAgent = {
     profile: {
       ...current.profile,
@@ -417,6 +435,7 @@ export async function updateDeveloperAgent(id: string, body: unknown): Promise<L
       ...(patch.walletAddress !== undefined ? { walletAddress: patch.walletAddress } : {}),
     },
     endpointUrl: patch.endpointUrl ?? current.endpointUrl,
+    webhookVerified: patch.endpointUrl !== undefined ? true : current.webhookVerified === true,
   };
   developerAgents.set(id, next);
   persistDeveloperAgents();

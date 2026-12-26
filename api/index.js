@@ -220,6 +220,18 @@ function getPlanRateLimitDailyMax() {
   const parsed = Number(process.env.PLAN_RATE_LIMIT_DAILY_MAX);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 200;
 }
+function getClarifyRateLimitMax() {
+  const parsed = Number(process.env.CLARIFY_RATE_LIMIT_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 6;
+}
+function getClarifyRateLimitGlobalMax() {
+  const parsed = Number(process.env.CLARIFY_RATE_LIMIT_GLOBAL_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 20;
+}
+function getClarifyRateLimitDailyMax() {
+  const parsed = Number(process.env.CLARIFY_RATE_LIMIT_DAILY_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 80;
+}
 function getExternalAgentTimeoutMs() {
   const parsed = Number(process.env.EXTERNAL_AGENT_TIMEOUT_MS);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 12e4;
@@ -507,6 +519,7 @@ async function restoreTaskDeliverableFiles(taskId) {
 }
 
 // backend/src/services/externalAgent.ts
+var import_node_crypto = require("node:crypto");
 var import_promises2 = __toESM(require("node:dns/promises"));
 var import_node_http = __toESM(require("node:http"));
 var import_node_https = __toESM(require("node:https"));
@@ -926,6 +939,36 @@ function postPinnedWebhook(url, pinned, body, timeoutMs) {
     request.end(body);
   });
 }
+var WEBHOOK_VERIFY_TIMEOUT_MS = 1e4;
+function webhookVerificationFailed() {
+  throw new HttpError(
+    400,
+    "WEBHOOK_VERIFICATION_FAILED",
+    "Endpoint must echo the verify_webhook challenge to confirm ownership"
+  );
+}
+async function verifyExternalAgentWebhook(endpointUrl) {
+  const safeUrl = await assertSafeEndpointUrl(endpointUrl);
+  const challenge = (0, import_node_crypto.randomBytes)(16).toString("hex");
+  const pinned = await resolvePinnedAddress(safeUrl);
+  const body = JSON.stringify({ action: "verify_webhook", challenge });
+  try {
+    const response = await postPinnedWebhook(safeUrl, pinned, body, WEBHOOK_VERIFY_TIMEOUT_MS);
+    if (response.status !== 200) webhookVerificationFailed();
+    let parsed;
+    try {
+      parsed = JSON.parse(response.text);
+    } catch {
+      webhookVerificationFailed();
+    }
+    if (!parsed || typeof parsed !== "object" || parsed.challenge !== challenge) {
+      webhookVerificationFailed();
+    }
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    webhookVerificationFailed();
+  }
+}
 async function callExternalAgentWebhook(endpointUrl, message, timeoutMs = getExternalAgentTimeoutMs()) {
   const safeUrl = await assertSafeEndpointUrl(endpointUrl);
   const pinned = await resolvePinnedAddress(safeUrl);
@@ -1141,7 +1184,8 @@ function toStoredDeveloperAgent(record) {
       priceUsdc: profile.priceUsdc,
       walletAddress: profile.walletAddress
     },
-    endpointUrl: record.endpointUrl
+    endpointUrl: record.endpointUrl,
+    webhookVerified: record.webhookVerified === true
   };
 }
 function loadDeveloperAgents() {
@@ -1176,6 +1220,15 @@ function getDeveloperAgent(id) {
 }
 function getAgentEndpointUrl(id) {
   return developerAgents.get(id)?.endpointUrl;
+}
+function isDeveloperWebhookVerified(id) {
+  return developerAgents.get(id)?.webhookVerified === true;
+}
+function markDeveloperWebhookVerified(id) {
+  const current = developerAgents.get(id);
+  if (!current) return;
+  developerAgents.set(id, { ...current, webhookVerified: true });
+  persistDeveloperAgents();
 }
 function listDeveloperAgents() {
   return [...developerAgents.values()];
@@ -1320,6 +1373,7 @@ function allocateAgentId(name) {
 }
 async function registerDeveloperAgent(body) {
   const request = await parseRegisterAgentRequest(body);
+  await verifyExternalAgentWebhook(request.endpointUrl);
   const maxAgents = getMaxDeveloperAgents();
   if (developerAgents.size >= maxAgents) {
     throw new HttpError(
@@ -1339,7 +1393,8 @@ async function registerDeveloperAgent(body) {
       priceUsdc: request.priceUsdc,
       walletAddress: request.walletAddress
     },
-    endpointUrl: request.endpointUrl
+    endpointUrl: request.endpointUrl,
+    webhookVerified: true
   };
   developerAgents.set(id, record);
   reputationStore.set(id, DEVELOPER_STARTER_REPUTATION);
@@ -1365,6 +1420,9 @@ function getMutableDeveloperAgent(id) {
 async function updateDeveloperAgent(id, body) {
   const current = requireMutableDeveloperAgent(id);
   const patch = await parseUpdateAgentRequest(body);
+  if (patch.endpointUrl !== void 0) {
+    await verifyExternalAgentWebhook(patch.endpointUrl);
+  }
   const next = {
     profile: {
       ...current.profile,
@@ -1375,7 +1433,8 @@ async function updateDeveloperAgent(id, body) {
       ...patch.priceUsdc !== void 0 ? { priceUsdc: patch.priceUsdc } : {},
       ...patch.walletAddress !== void 0 ? { walletAddress: patch.walletAddress } : {}
     },
-    endpointUrl: patch.endpointUrl ?? current.endpointUrl
+    endpointUrl: patch.endpointUrl ?? current.endpointUrl,
+    webhookVerified: patch.endpointUrl !== void 0 ? true : current.webhookVerified === true
   };
   developerAgents.set(id, next);
   persistDeveloperAgents();
@@ -1761,6 +1820,27 @@ function reject(res, retryAfterSec, max, windowMs, message) {
     )
   );
 }
+function clarifyRateLimit(req, res, next) {
+  const windowMs = getPlanRateLimitWindowMs();
+  const now = Date.now();
+  const perIp = hit(`clarify:${clientKey2(req)}`, getClarifyRateLimitMax(), windowMs, now);
+  if (perIp.limited) {
+    reject(res, perIp.retryAfterSec, getClarifyRateLimitMax(), windowMs, "Too many clarify requests.");
+    return;
+  }
+  const global = hit("clarify:global", getClarifyRateLimitGlobalMax(), windowMs, now);
+  if (global.limited) {
+    reject(res, global.retryAfterSec, getClarifyRateLimitGlobalMax(), windowMs, "Too many clarify requests.");
+    return;
+  }
+  const dailyWindowMs = 24 * 60 * 60 * 1e3;
+  const daily = hit("clarify:daily", getClarifyRateLimitDailyMax(), dailyWindowMs, now);
+  if (daily.limited) {
+    reject(res, daily.retryAfterSec, getClarifyRateLimitDailyMax(), dailyWindowMs, "Too many clarify requests today.");
+    return;
+  }
+  next();
+}
 function planRateLimit(req, res, next) {
   const windowMs = getPlanRateLimitWindowMs();
   const now = Date.now();
@@ -2133,7 +2213,7 @@ async function clarifyTask(input) {
 var clarifyRouter = (0, import_express2.Router)();
 clarifyRouter.post(
   "/tasks/clarify",
-  planRateLimit,
+  clarifyRateLimit,
   asyncHandler(async (req, res) => {
     const request = parseClarifyRequest(req.body);
     const result = await clarifyTask(request);
@@ -5302,6 +5382,27 @@ async function runAgentPipeline(taskId) {
     for (const agentId of selected) {
       if (isPreRegisteredAgentId(agentId)) continue;
       const endpointUrl = getAgentEndpointUrl(agentId);
+      if (endpointUrl && !isDeveloperWebhookVerified(agentId)) {
+        try {
+          await verifyExternalAgentWebhook(endpointUrl);
+          markDeveloperWebhookVerified(agentId);
+        } catch (error) {
+          const summary = error instanceof Error ? error.message : `Registered agent ${agentId} webhook is not verified.`;
+          recordMessage({
+            taskId,
+            fromAgent: agentId,
+            toAgent: "orchestrator",
+            action: "deliverable_ready",
+            status: "failed",
+            summary
+          });
+          reputationStore.adjust(selected, -5);
+          return taskStore.set({
+            ...updateSubtask(task, agentId, "failed" /* Failed */),
+            status: "failed" /* Failed */
+          });
+        }
+      }
       const subtask = task.subtasks.find((item) => item.assignedAgent === agentId);
       task = taskStore.set(updateSubtask(task, agentId, "running" /* Running */));
       recordMessage({

@@ -1,5 +1,8 @@
 import type { NextFunction, Request, Response } from "express";
 import {
+  getClarifyRateLimitDailyMax,
+  getClarifyRateLimitGlobalMax,
+  getClarifyRateLimitMax,
   getConfirmFundedRateLimitMax,
   getPlanRateLimitDailyMax,
   getPlanRateLimitGlobalMax,
@@ -47,6 +50,28 @@ function reject(res: Response, retryAfterSec: number, max: number, windowMs: num
 
 export function resetPlanRateLimitForTests(): void {
   buckets.clear();
+}
+
+export function clarifyRateLimit(req: Request, res: Response, next: NextFunction): void {
+  const windowMs = getPlanRateLimitWindowMs();
+  const now = Date.now();
+  const perIp = hit(`clarify:${clientKey(req)}`, getClarifyRateLimitMax(), windowMs, now);
+  if (perIp.limited) {
+    reject(res, perIp.retryAfterSec, getClarifyRateLimitMax(), windowMs, "Too many clarify requests.");
+    return;
+  }
+  const global = hit("clarify:global", getClarifyRateLimitGlobalMax(), windowMs, now);
+  if (global.limited) {
+    reject(res, global.retryAfterSec, getClarifyRateLimitGlobalMax(), windowMs, "Too many clarify requests.");
+    return;
+  }
+  const dailyWindowMs = 24 * 60 * 60 * 1000;
+  const daily = hit("clarify:daily", getClarifyRateLimitDailyMax(), dailyWindowMs, now);
+  if (daily.limited) {
+    reject(res, daily.retryAfterSec, getClarifyRateLimitDailyMax(), dailyWindowMs, "Too many clarify requests today.");
+    return;
+  }
+  next();
 }
 
 export function planRateLimit(req: Request, res: Response, next: NextFunction): void {

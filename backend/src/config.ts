@@ -153,6 +153,21 @@ export function getPlanRateLimitDailyMax(): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 200;
 }
 
+export function getClarifyRateLimitMax(): number {
+  const parsed = Number(process.env.CLARIFY_RATE_LIMIT_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 6;
+}
+
+export function getClarifyRateLimitGlobalMax(): number {
+  const parsed = Number(process.env.CLARIFY_RATE_LIMIT_GLOBAL_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 20;
+}
+
+export function getClarifyRateLimitDailyMax(): number {
+  const parsed = Number(process.env.CLARIFY_RATE_LIMIT_DAILY_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 80;
+}
+
 export function getExternalAgentTimeoutMs(): number {
   const parsed = Number(process.env.EXTERNAL_AGENT_TIMEOUT_MS);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 120_000;

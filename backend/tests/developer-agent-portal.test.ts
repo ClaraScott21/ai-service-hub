@@ -21,7 +21,9 @@ import {
   seedTask,
   signAgentAuth,
   signedRegistrationBody,
-  signedPlanBody, startTestServer,
+  signedPlanBody,
+  startOwnedWebhookServer,
+  startTestServer,
 } from "./helpers";
 import { createDispatchingLlm } from "./mock-site-llm";
 import { setLlmClientForTests } from "../src/services/llm";
@@ -31,7 +33,8 @@ const OTHER_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b7
 const owner = privateKeyToAccount(OWNER_KEY);
 const other = privateKeyToAccount(OTHER_KEY);
 const DEVELOPER_AGENTS_FILE = path.join(DATA_ROOT, "developer-agents.json");
-const ENDPOINT = "http://127.0.0.1:9/agent";
+let ENDPOINT = "http://127.0.0.1:9/agent";
+let ownedWebhook: Awaited<ReturnType<typeof startOwnedWebhookServer>> | undefined;
 
 function registrationBody(overrides: Record<string, unknown> = {}) {
   return {
@@ -71,10 +74,13 @@ describe("developer portal agent jobs, edit, and delete", () => {
   before(async () => {
     installMocks();
     server = await startTestServer();
+    ownedWebhook = await startOwnedWebhookServer();
+    ENDPOINT = ownedWebhook.endpointUrl;
   });
 
   after(async () => {
     await server.close();
+    await ownedWebhook?.close();
     setLlmClientForTests(null);
   });
 
@@ -373,10 +379,13 @@ describe("developer portal Postgres persistence for edit and delete", () => {
     installMocks();
     await flushPersistence();
     server = await startTestServer();
+    ownedWebhook = await startOwnedWebhookServer();
+    ENDPOINT = ownedWebhook.endpointUrl;
   });
 
   after(async () => {
     await server.close();
+    await ownedWebhook?.close();
     await closeDatabaseForTests();
     if (previousPglite === undefined) delete process.env.AGENTTRUST_PGLITE;
     else process.env.AGENTTRUST_PGLITE = previousPglite;
