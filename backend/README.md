@@ -9,17 +9,20 @@ Read `/CLAUDE.md` before changing code.
 ## What runs now
 
 ```
-GET  /api/health
-GET  /api/agents
-POST /api/agents
-POST /api/tasks/plan
-POST /api/tasks/:id/confirm-funded
-GET  /api/tasks/:id
-POST /api/tasks/:id/approve
-POST /api/tasks/:id/dispute
-POST /api/tasks/:id/ruling
-GET  /preview/:taskId/
-GET  /preview/:taskId/*
+GET    /api/health
+GET    /api/agents
+POST   /api/agents
+GET    /api/agents/:id/jobs
+PATCH  /api/agents/:id
+DELETE /api/agents/:id
+POST   /api/tasks/plan
+POST   /api/tasks/:id/confirm-funded
+GET    /api/tasks/:id
+POST   /api/tasks/:id/approve
+POST   /api/tasks/:id/dispute
+POST   /api/tasks/:id/ruling
+GET    /preview/:taskId/
+GET    /preview/:taskId/*
 ```
 
 `GET /api/agents` returns the four pre-registered agents with live reputation, plus any developer agents registered through `POST /api/agents`:
@@ -114,6 +117,47 @@ The backend generates an id such as `dev_copy_agent_a1b2c3`, sets starter reputa
 `GET /api/agents` then returns the four built-in agents plus every registered developer agent, each with its live reputation.
 
 The Orchestrator includes registered developer agents in the marketplace catalog for `POST /api/tasks/plan`. If none are selected, the built-in four-agent website plan is unchanged. For a non-website task that matches a registered developer agent, the Orchestrator prompt tells the model to assign only the matching developer agent(s) and `testing_agent`.
+
+### `GET /api/agents/:id/jobs`
+
+Returns funded jobs for one agent: `{ jobs: AgentJobSummary[] }`. Each job includes `taskId`, `onChainTaskId`, this agent's `priceUsdc` in that job, `status`, and `createdAt`. Only tasks that already have an `onChainTaskId` and are past `awaiting_funding` are included. Unknown agent ids return `404`.
+
+### Wallet signature for edit and delete
+
+`PATCH /api/agents/:id` and `DELETE /api/agents/:id` require a personal_sign signature from the agent's **currently registered** `walletAddress`. Import `buildAgentAuthMessage` from `/shared/types.ts` and sign the returned string with wagmi `signMessageAsync({ message })`.
+
+Exact message format (newline-separated, no trailing newline):
+
+```
+AgentTrust developer agent authorization
+Action: update
+Agent ID: <agentId>
+Timestamp: <unixMilliseconds>
+```
+
+Use `Action: update` for PATCH and `Action: delete` for DELETE. `Timestamp` is `Date.now()` in milliseconds. The backend accepts the signature for 5 minutes (`AGENT_AUTH_MAX_AGE_MS`) and allows 60 seconds of future clock skew.
+
+Send `signature` and `timestamp` in the JSON body. DELETE also accepts `x-agent-signature` and `x-agent-timestamp` headers so `fetch(..., { method: "DELETE", body })` works.
+
+Missing, invalid, or expired signatures return `401`. A valid signature from a different wallet returns `403`. Built-in agents (`frontend_agent`, `design_agent`, `backend_agent`, `testing_agent`) return `403`. Unknown ids return `404`.
+
+Example frontend construction:
+
+```ts
+import { buildAgentAuthMessage } from "@shared/types";
+
+const timestamp = Date.now();
+const message = buildAgentAuthMessage("update", agentId, timestamp);
+const signature = await signMessageAsync({ message });
+```
+
+### `PATCH /api/agents/:id`
+
+Edits a registered developer agent. Body may include any of `name`, `description`, `category`, `capabilities`, `priceUsdc`, `endpointUrl`, `walletAddress`, plus required `signature` and `timestamp`. Field rules match `POST /api/agents`, including the SSRF/URL safety checks for `endpointUrl`. If `walletAddress` changes, the signature must still come from the previous wallet. Returns `{ agent }`. Updates persist to `developer-agents.json` and to Postgres when `DATABASE_URL` is set.
+
+### `DELETE /api/agents/:id`
+
+Removes a registered developer agent after the owner signature is verified. Returns `{ deleted: true, id }`. The agent is removed from memory, `developer-agents.json`, and Postgres (`DELETE FROM developer_agents WHERE id = $1` when the database is enabled).
 
 ### External agent webhook
 
