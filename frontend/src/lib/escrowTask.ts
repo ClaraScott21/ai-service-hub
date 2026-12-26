@@ -51,7 +51,7 @@ export interface EscrowEvent {
 }
 
 // The public RPC searches at most 10 million blocks at once (about 4 weeks here).
-const SEARCH_BLOCKS = 9_900_000n;
+export const SEARCH_BLOCKS = 9_900_000n;
 
 /** Escrow events, oldest first, for one task or for all tasks. Transaction links use these. */
 export async function readEscrowEvents(

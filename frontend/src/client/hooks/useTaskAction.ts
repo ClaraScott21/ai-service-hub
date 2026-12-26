@@ -34,7 +34,7 @@ export function useTaskAction(task: TaskRecord) {
       try {
         const result = await action({ config, task, onProgress: update });
         queryClient.setQueryData(taskQueryKey(task.id), result.task);
-        update({ warning: result.warning });
+        update({ warning: result.warning, error: result.error });
       } catch (error) {
         update({ error: paymentErrorText(error) });
       } finally {

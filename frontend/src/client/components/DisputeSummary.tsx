@@ -66,7 +66,7 @@ export function DisputeSummary({ task, onChain }: { task: TaskRecord; onChain: E
           Dispute transaction: <ExplorerLink path={`tx/${raisedTx}`}>{raisedTx}</ExplorerLink>
         </p>
       ) : null}
-      {isOpen && !task.dispute ? (
+      {isOpen && !task.dispute && !(isBusy && progress.confirmation) ? (
         <div className="space-y-3">
           <Notice tone="warning">
             The dispute is on the blockchain, but the backend has not saved it. Confirming again
@@ -82,7 +82,7 @@ export function DisputeSummary({ task, onChain }: { task: TaskRecord; onChain: E
           </button>
         </div>
       ) : null}
-      <ActionStatus progress={statusProgress} />
+      {progress.confirmation ? null : <ActionStatus progress={statusProgress} />}
     </div>
   );
 }

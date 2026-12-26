@@ -104,8 +104,8 @@ export function ReviewPanel({
         <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4 sm:p-5">
           <h4 className="font-semibold text-slate-100">Raise a dispute</h4>
           <p className="text-sm text-slate-400">
-            Kleros jurors decide who gets the USDC. Open step 5, Dispute, to submit one evidence
-            link and pay the Kleros fee in a single wallet confirmation.
+            Kleros jurors decide who gets the USDC. Open step 5, Dispute, to explain
+            what is wrong. Your wallet then asks two times: for the dispute and for your reason.
           </p>
           <button
             type="button"

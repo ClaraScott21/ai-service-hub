@@ -6,8 +6,15 @@ import { CHAIN_CONFIG, EscrowTaskStatus, TaskStatus } from "@shared/types";
 import { api, ApiRequestError } from "../../api/client";
 import { ESCROW_ABI, ESCROW_ADDRESS } from "../../config/escrow";
 import { readEscrowEvents, readEscrowTask, sameAddress } from "../../lib/escrowTask";
-import { evidenceLinkProblem } from "../../lib/evidence";
+import {
+  evidenceLinkProblem,
+  findEvidenceTx,
+  submitEvidence,
+  type EvidenceInput,
+} from "../../lib/evidence";
+import { paymentErrorText } from "../../lib/payment";
 import { arbitrumClient, sendTx } from "../../lib/sendTx";
+import { readEvidenceTx, saveEvidenceTx } from "./disputeReason";
 
 export type ActionStep = "checking" | "wallet" | "network" | "backend";
 
@@ -16,6 +23,8 @@ export interface ActionProgress {
   txHash?: Hex;
   error?: string;
   warning?: string;
+  /** Which of the two wallet confirmations of a dispute this is. */
+  confirmation?: 1 | 2;
 }
 
 export interface ActionContext {
@@ -27,6 +36,8 @@ export interface ActionContext {
 export interface ActionResult {
   task: TaskRecord;
   warning?: string;
+  /** A later part failed. The task still has the changes from the part that worked. */
+  error?: string;
 }
 
 /** Live Kleros fee in wei. */
@@ -171,6 +182,68 @@ export async function raiseDispute(
     evidenceUri,
     raisedBy: task.clientWallet,
   });
+}
+
+/** The second confirmation: saves the reason in the Kleros evidence contract. Raises nothing. */
+export async function sendReason(
+  { config, task, onProgress }: ActionContext,
+  evidence: EvidenceInput
+): Promise<ActionResult> {
+  onProgress({ confirmation: 2, step: "checking", txHash: undefined });
+  const account = getAccount(config);
+  if (!sameAddress(account.address, task.clientWallet)) {
+    throw new Error("Connect the client wallet that paid for this task.");
+  }
+  if (account.chainId !== CHAIN_CONFIG.chainId) {
+    throw new Error("Switch your wallet to Arbitrum Sepolia first.");
+  }
+  // Right after raiseDispute, the RPC can be a moment behind.
+  let onChain = await readEscrowTask(config, task);
+  for (let i = 0; i < 4 && onChain.status === EscrowTaskStatus.Submitted; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    onChain = await readEscrowTask(config, task);
+  }
+
+  const latestTask = async () => (await api.getTask(task.id).catch(() => ({ task }))).task;
+  // A retry must not send the same reason twice.
+  if (await findEvidenceTx(config, task.clientWallet, onChain.id, evidence.name)) {
+    return { task: await latestTask() };
+  }
+  const lastTx = readEvidenceTx(task.id);
+  const last = lastTx
+    ? await arbitrumClient(config).getTransaction({ hash: lastTx }).catch(() => null)
+    : null;
+  if (lastTx && last && last.blockNumber === null) {
+    onProgress({ txHash: lastTx });
+    throw new Error("Your last transaction is still waiting for the network. Try again later.");
+  }
+
+  onProgress({ step: "wallet" });
+  await submitEvidence(config, task.clientWallet, onChain.id, evidence, (txHash) => {
+    saveEvidenceTx(task.id, txHash);
+    onProgress({ step: "network", txHash });
+  });
+  return { task: await latestTask() };
+}
+
+/** Both confirmations: raiseDispute with the link, then the reason as Kleros evidence. */
+export async function raiseDisputeWithReason(
+  context: ActionContext,
+  evidence: EvidenceInput,
+  shownFee: bigint
+): Promise<ActionResult> {
+  context.onProgress({ confirmation: 1 });
+  const raised = await raiseDispute(context, evidence.fileURI, shownFee);
+  try {
+    await sendReason({ ...context, task: raised.task }, evidence);
+    return raised;
+  } catch (error) {
+    // The dispute is open, so only the reason is left to send.
+    return {
+      ...raised,
+      error: `Your dispute is open, but your reason was not sent. ${paymentErrorText(error)}`,
+    };
+  }
 }
 
 /** For a dispute that is on-chain but not in the backend. Sends no transaction. */

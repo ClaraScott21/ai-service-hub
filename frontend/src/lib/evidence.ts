@@ -3,6 +3,7 @@ import type { Config } from "wagmi";
 import type { Address, Hex, OnChainTask } from "@shared/types";
 import { CHAIN_CONFIG, EscrowTaskStatus } from "@shared/types";
 import { ESCROW_ABI, ESCROW_ADDRESS } from "../config/escrow";
+import { SEARCH_BLOCKS } from "./escrowTask";
 import { arbitrumClient, sendTx } from "./sendTx";
 
 /**
@@ -134,4 +135,30 @@ export async function submitEvidence(
     throw new Error("The transaction was cancelled in the wallet. No evidence was saved.");
   }
   return receipt.transactionHash;
+}
+
+/** Evidence with this title that this address already sent for an escrow task, or null. */
+export async function findEvidenceTx(
+  config: Config,
+  sender: Address,
+  onChainTaskId: string,
+  name: string
+): Promise<Hex | null> {
+  const client = arbitrumClient(config);
+  const latest = await client.getBlockNumber({ cacheTime: 0 });
+  const logs = await client.getLogs({
+    address: CHAIN_CONFIG.kleros.evidenceModule,
+    event: EVIDENCE_MODULE_ABI[1],
+    args: { _externalDisputeID: BigInt(onChainTaskId), _party: sender },
+    fromBlock: latest > SEARCH_BLOCKS ? latest - SEARCH_BLOCKS : 0n,
+    toBlock: "latest",
+  });
+  const match = logs.find((log) => {
+    try {
+      return JSON.parse(log.args._evidence ?? "").name === name;
+    } catch {
+      return false;
+    }
+  });
+  return match?.transactionHash ?? null;
 }
