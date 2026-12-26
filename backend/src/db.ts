@@ -22,7 +22,11 @@ export async function sql<T = Record<string, unknown>>(
     return [];
   }
   if (databaseUrl !== "") {
-    cache.dbPool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
+    cache.dbPool ??= new pg.Pool({
+      connectionString: databaseUrl,
+      max: 5,
+      ssl: databaseUrl.includes("localhost") ? undefined : { rejectUnauthorized: false },
+    });
     return (await cache.dbPool.query(text, params)).rows as T[];
   }
   const building =

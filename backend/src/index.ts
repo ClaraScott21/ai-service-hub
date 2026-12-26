@@ -9,12 +9,19 @@ const port = getPort();
 const host = process.env.HOST || "0.0.0.0";
 
 async function main() {
-  const snapshot = await loadDatabaseSnapshot();
-  if (snapshot) {
-    taskStore.replaceAll(snapshot.tasks, snapshot.messages);
-    reputationStore.replaceAll(snapshot.scores);
-    restoreGeneratedFiles(snapshot.files);
-    replaceTaskAccessHashes(snapshot.accessHashes);
+  try {
+    const snapshot = await loadDatabaseSnapshot();
+    if (snapshot) {
+      taskStore.replaceAll(snapshot.tasks, snapshot.messages);
+      reputationStore.replaceAll(snapshot.scores);
+      restoreGeneratedFiles(snapshot.files);
+      replaceTaskAccessHashes(snapshot.accessHashes);
+    }
+  } catch (error) {
+    console.error(
+      "AgentTrust could not load saved tasks",
+      error instanceof Error ? error.message : error
+    );
   }
   const app = createApp();
   app.listen(port, host, () => {

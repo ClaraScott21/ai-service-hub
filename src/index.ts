@@ -6,17 +6,24 @@ import { taskStore } from "../backend/src/store/memory";
 import { reputationStore } from "../backend/src/store/reputation";
 import { replaceTaskAccessHashes } from "../backend/src/taskAccess";
 
-const snapshot = await loadDatabaseSnapshot();
-if (snapshot) {
-  taskStore.replaceAll(snapshot.tasks, snapshot.messages);
-  reputationStore.replaceAll(snapshot.scores);
-  restoreGeneratedFiles(snapshot.files);
-  replaceTaskAccessHashes(snapshot.accessHashes);
+try {
+  const snapshot = await loadDatabaseSnapshot();
+  if (snapshot) {
+    taskStore.replaceAll(snapshot.tasks, snapshot.messages);
+    reputationStore.replaceAll(snapshot.scores);
+    restoreGeneratedFiles(snapshot.files);
+    replaceTaskAccessHashes(snapshot.accessHashes);
+  }
+} catch (error) {
+  console.error(
+    "AgentTrust could not load saved tasks",
+    error instanceof Error ? error.message : error
+  );
 }
 
 const app = createApp();
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && !process.env.CURSOR_APP_ID) {
   const port = getPort();
   const host = process.env.HOST || "0.0.0.0";
   app.listen(port, host, () => {

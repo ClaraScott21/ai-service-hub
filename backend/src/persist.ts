@@ -96,9 +96,14 @@ export async function loadDatabaseSnapshot(): Promise<DatabaseSnapshot | null> {
   const files = await sql<{ task_id: string; path: string; content: Buffer | Uint8Array }>(
     "select task_id, path, content from deliverable_files",
   );
-  const access = await sql<{ task_id: string; token_hash: string }>(
-    "select task_id, token_hash from task_access",
-  );
+  let access: Array<{ task_id: string; token_hash: string }> = [];
+  try {
+    access = await sql<{ task_id: string; token_hash: string }>(
+      "select task_id, token_hash from task_access",
+    );
+  } catch {
+    access = [];
+  }
 
   return {
     tasks: tasks.map((row) => row.record),
