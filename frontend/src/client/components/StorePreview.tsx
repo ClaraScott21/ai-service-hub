@@ -3,20 +3,23 @@ import type { TaskRecord } from "@shared/types";
 import { API_BASE } from "../../api/client";
 import { ErrorMessage } from "../../components/ErrorMessage";
 
+function previewDeliverableOf(task: TaskRecord) {
+  const verified = task.deliverables.filter((item) => item.verified && item.previewUrl);
+  return verified.find((item) => item.type === "website") ?? verified[0] ?? null;
+}
+
 function previewUrlOf(task: TaskRecord): URL | null {
-  const website = task.deliverables.find(
-    (item) => item.type === "website" && item.verified && item.previewUrl
-  );
-  if (!website?.previewUrl) return null;
+  const deliverable = previewDeliverableOf(task);
+  if (!deliverable?.previewUrl) return null;
   try {
-    const url = new URL(website.previewUrl, API_BASE || window.location.origin);
+    const url = new URL(deliverable.previewUrl, API_BASE || window.location.origin);
     return /^https?:$/.test(url.protocol) ? url : null;
   } catch {
     return null;
   }
 }
 
-/** Shows the delivered website only if the backend verified it and the file really loads. */
+/** Shows the delivered work only if the backend verified it and the preview really loads. */
 export function StorePreview({ task }: { task: TaskRecord }) {
   const url = previewUrlOf(task);
   const href = url?.href;
@@ -34,22 +37,22 @@ export function StorePreview({ task }: { task: TaskRecord }) {
   if (!url) {
     return (
       <p className="rounded border border-dashed border-slate-700 p-6 text-sm text-slate-400">
-        No verified website to preview yet.
+        No verified deliverable to preview yet.
       </p>
     );
   }
-  if (check.isPending) return <p className="text-sm text-slate-400">Loading the website…</p>;
+  if (check.isPending) return <p className="text-sm text-slate-400">Loading the deliverable…</p>;
   if (check.error) {
-    return <ErrorMessage>{`Could not load the website preview. ${check.error.message}`}</ErrorMessage>;
+    return <ErrorMessage>{`Could not load the preview. ${check.error.message}`}</ErrorMessage>;
   }
 
   // On the same web address, allow-same-origin would let the delivered code reach this
-  // app and the wallet. Without it the website cannot load its data file or save a cart.
+  // app and the wallet. Without it an interactive site cannot load its data file or save a cart.
   const isSameOrigin = url.origin === window.location.origin;
   return (
     <div className="space-y-2">
       <iframe
-        title="Delivered website"
+        title="Delivered work"
         src={url.href}
         sandbox={`allow-scripts allow-forms${isSameOrigin ? "" : " allow-same-origin"}`}
         className="h-[600px] w-full rounded border border-slate-700 bg-white"
@@ -61,9 +64,9 @@ export function StorePreview({ task }: { task: TaskRecord }) {
           target="_blank"
           rel="noopener noreferrer"
         >
-          Open the website in a new tab
+          Open the work in a new tab
         </a>
-        {isSameOrigin ? " to test it fully. Some parts do not load in this small view." : ""}
+        {isSameOrigin ? " to review it fully. Some parts do not load in this small view." : ""}
       </p>
     </div>
   );

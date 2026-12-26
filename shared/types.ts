@@ -83,6 +83,12 @@ export enum AgentCategory {
   Design = "design",
   Backend = "backend",
   Testing = "testing",
+  Marketing = "marketing",
+  Research = "research",
+  Security = "security",
+  Data = "data",
+  Writing = "writing",
+  Other = "other",
   Orchestrator = "orchestrator",
 }
 

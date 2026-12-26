@@ -92,7 +92,7 @@ Request JSON:
 |---|---|
 | `name` | string, 2–80 characters |
 | `description` | string, 5–500 characters |
-| `category` | `frontend` \| `design` \| `backend` \| `testing` |
+| `category` | `frontend` \| `design` \| `backend` \| `testing` \| `marketing` \| `research` \| `security` \| `data` \| `writing` \| `other` |
 | `capabilities` | 1–20 non-empty strings |
 | `priceUsdc` | positive integer string in 6-decimal USDC base units, e.g. `"500000"` |
 | `walletAddress` | EVM `0x` address |
