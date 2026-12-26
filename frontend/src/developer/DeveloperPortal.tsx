@@ -5,6 +5,7 @@ import { AgentsTab } from "./AgentsTab";
 import { DeveloperLayout } from "./DeveloperLayout";
 import { DisputesTab } from "./DisputesTab";
 import { EarningsTab } from "./EarningsTab";
+import { JobDetails } from "./JobDetails";
 import { JobsTab } from "./JobsTab";
 import { OverviewTab } from "./OverviewTab";
 import { Empty } from "./ui";
@@ -19,7 +20,13 @@ function Dashboard({ wallet }: { wallet: Address }) {
     <DeveloperLayout activeTab={tab}>
       {tab === "overview" ? <OverviewTab data={data} /> : null}
       {tab === "agents" ? <AgentsTab data={data} detail={detail} /> : null}
-      {tab === "jobs" ? <JobsTab data={data} /> : null}
+      {tab === "jobs" ? (
+        detail ? (
+          <JobDetails data={data} jobId={detail} />
+        ) : (
+          <JobsTab data={data} />
+        )
+      ) : null}
       {tab === "earnings" ? <EarningsTab data={data} /> : null}
       {tab === "disputes" ? <DisputesTab data={data} /> : null}
     </DeveloperLayout>

@@ -1,7 +1,15 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useConfig, type Config } from "wagmi";
+import { useAccount, useConfig, type Config } from "wagmi";
 import { multicall, readContract, signMessage } from "wagmi/actions";
-import type { Address, AgentJobSummary, AgentProfile, Hex, TaskRecord } from "@shared/types";
+import type {
+  Address,
+  AgentJobSummary,
+  AgentMessage,
+  AgentProfile,
+  GetTaskResponse,
+  Hex,
+  TaskRecord,
+} from "@shared/types";
 import { buildAgentAuthMessage, CHAIN_CONFIG, EscrowTaskStatus } from "@shared/types";
 import { api, ApiRequestError } from "../api/client";
 import { readTaskAccessToken } from "../lib/taskAccess";
@@ -41,7 +49,12 @@ export interface Job {
   isPaidToWallet: boolean;
   /** Null when this backend has no matching record for the job. */
   agents: JobAgent[] | null;
-  description?: string;
+  /** The private task record and messages. Only set when this browser has the task's token. */
+  record?: TaskRecord;
+  messages?: AgentMessage[];
+  recordError: Error | null;
+  /** When the task was made, from the backend. */
+  createdAt?: string;
   txHash?: Hex;
 }
 
@@ -66,7 +79,7 @@ async function readAllTasks(config: Config): Promise<EscrowTask[]> {
 }
 
 /** The backend task ID inside the preview link that the client saved in the escrow. */
-function backendTaskId(task: EscrowTask): string | undefined {
+export function backendTaskId(task: EscrowTask): string | undefined {
   return task.metadataUri.match(/\/preview\/(task_[a-zA-Z0-9-]+)\/?$/)?.[1];
 }
 
@@ -76,17 +89,18 @@ function isSameJob(job: AgentJobSummary, task: EscrowTask): boolean {
 }
 
 /** The backend record, or null if this backend does not have it or it is for another job. */
-async function readRecord(task: EscrowTask): Promise<TaskRecord | null> {
+async function readRecord(task: EscrowTask): Promise<GetTaskResponse | null> {
   const id = backendTaskId(task);
   if (!id) return null;
   // GET /api/tasks/:id needs the client's access token. Skip the call when this
   // browser never planned the task, so the developer portal does not spam 404s.
   if (!readTaskAccessToken(id)) return null;
   try {
-    const record = (await api.getTask(id)).task;
+    const response = await api.getTask(id);
+    const record = response.task;
     // Anyone can write any link into the escrow, so the record must point back to this job.
     return record.onChainTaskId === task.id && sameAddress(record.escrowAddress, ESCROW_ADDRESS)
-      ? record
+      ? response
       : null;
   } catch (error) {
     if (error instanceof ApiRequestError && error.code === "TASK_NOT_FOUND") return null;
@@ -115,6 +129,7 @@ function jobAgents(
 /** Jobs and agents for one wallet, from the escrow and the backend. */
 export function useDeveloperData(wallet: Address, _openAgentId: string) {
   const config = useConfig();
+  const { status: walletStatus } = useAccount();
   const tasks = useQuery({
     queryKey: ["escrowTasks"],
     queryFn: () => readAllTasks(config),
@@ -140,7 +155,8 @@ export function useDeveloperData(wallet: Address, _openAgentId: string) {
   const askedIds = myAgents.map((agent) => agent.id);
   const ownerAuth = useQuery({
     queryKey: ["ownerAgentAuth", wallet, askedIds.join(",")],
-    enabled: askedIds.length > 0,
+    // After a page refresh, the wallet cannot sign until it has connected again.
+    enabled: askedIds.length > 0 && walletStatus === "connected",
     staleTime: 4 * 60 * 1000,
     retry: false,
     queryFn: async () => {
@@ -194,12 +210,16 @@ export function useDeveloperData(wallet: Address, _openAgentId: string) {
     })),
   });
   const allJobs = relevant.map(({ task, prices, isPaidToWallet }, index): Job => {
-    const record = records[index]?.data;
+    const record = records[index]?.data?.task;
+    const summary = agentJobs.flatMap((query) => query.data ?? []).find((item) => isSameJob(item, task));
     return {
       task,
       isPaidToWallet,
       agents: jobAgents(record, prices, listed),
-      description: record?.description,
+      record,
+      messages: records[index]?.data?.messages,
+      recordError: records[index]?.error ?? null,
+      createdAt: record?.createdAt ?? summary?.createdAt,
       txHash:
         transactions.data?.get(task.id) ??
         record?.approveTxHash ??
@@ -230,7 +250,10 @@ export function useDeveloperData(wallet: Address, _openAgentId: string) {
       (job) => job.isPaidToWallet || job.agents?.some((agent) => isMine(agent.id))
     ),
     isLoadingAgentJobs:
-      agentList.isPending || ownerAuth.isPending || agentJobs.some((query) => query.isPending),
+      agentList.isPending ||
+      // Without agents there is nothing to sign, so that request never starts.
+      (askedIds.length > 0 && ownerAuth.isPending) ||
+      agentJobs.some((query) => query.isPending),
     agentJobsError:
       agentList.error ?? ownerAuth.error ?? agentJobs.find((query) => query.error)?.error ?? null,
     isLoadingRecords: records.some((record) => record.isPending),

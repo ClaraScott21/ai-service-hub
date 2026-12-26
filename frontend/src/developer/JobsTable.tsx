@@ -26,12 +26,24 @@ export function JobsTable({ jobs, agentId }: { jobs: Job[]; agentId?: string }) 
         </thead>
         <tbody className="divide-y divide-slate-800">
           {jobs.map((job) => (
-            <tr key={job.task.id} className="align-top">
+            <tr
+              key={job.task.id}
+              className="cursor-pointer align-top transition hover:bg-slate-800/50"
+              onClick={(event) => {
+                // The links in the row still work, and selecting text does not open the job.
+                if ((event.target as Element).closest("a")) return;
+                if (window.getSelection()?.toString()) return;
+                window.location.hash = `jobs/${job.task.id}`;
+              }}
+            >
               <td className="px-2 py-3 sm:px-4">
-                <span className="font-medium">#{job.task.id}</span>
-                {job.description ? (
+                <a className={`font-medium ${LINK}`} href={`#jobs/${job.task.id}`}>
+                  #{job.task.id}
+                  <span className="sr-only"> job details</span>
+                </a>
+                {job.record ? (
                   <p className="mt-1 line-clamp-2 max-w-xs break-words text-xs text-slate-400">
-                    {job.description}
+                    {job.record.description}
                   </p>
                 ) : null}
               </td>

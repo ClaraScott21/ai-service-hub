@@ -61,6 +61,7 @@ export function AgentForm({
   pendingLabel,
   isPending,
   error,
+  walletHint,
   walletNote,
   onSubmit,
   onCancel,
@@ -70,6 +71,8 @@ export function AgentForm({
   pendingLabel: string;
   isPending: boolean;
   error?: string;
+  /** Always shown below the wallet address. */
+  walletHint?: string;
   /** Shown when the wallet address is changed. */
   walletNote?: string;
   /** Gets all fields, and only the fields that differ from the initial values. */
@@ -162,9 +165,13 @@ export function AgentForm({
               className={FIELD}
               name="price"
               inputMode="decimal"
+              placeholder="0.01"
               value={form.price}
               onChange={(event) => change({ price: event.target.value })}
             />
+            <span className={`mt-1.5 block ${HINT}`}>
+              In USDC, for example 0.01. It must be above 0.
+            </span>
           </label>
         </div>
         <label className={LABEL}>
@@ -184,6 +191,7 @@ export function AgentForm({
             value={form.walletAddress}
             onChange={(event) => change({ walletAddress: event.target.value })}
           />
+          {walletHint ? <span className={`mt-1.5 block ${HINT}`}>{walletHint}</span> : null}
           {walletNote && form.walletAddress.trim() !== initial.walletAddress ? (
             <span className="mt-1 block text-xs text-amber-300">{walletNote}</span>
           ) : null}
@@ -194,12 +202,13 @@ export function AgentForm({
             className={FIELD}
             name="endpointUrl"
             type="url"
-            placeholder="https://"
+            placeholder="https://your-agent.example.com/agent"
             value={form.endpointUrl}
             onChange={(event) => change({ endpointUrl: event.target.value })}
           />
           <span className={`mt-1.5 block ${HINT}`}>
-            Everything here is public, including this URL. Do not put keys in it.
+            A public https:// URL, or http://localhost only for local development. It must answer
+            our verify_webhook request with success. Do not put keys or passwords in it.
           </span>
         </label>
         <div className="flex flex-wrap gap-3">

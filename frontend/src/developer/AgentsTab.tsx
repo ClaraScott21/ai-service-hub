@@ -153,12 +153,6 @@ export function AgentsTab({ data, detail }: { data: DeveloperData; detail: strin
     setNotice((old) => (old?.detail === detail ? old : null));
   }, [detail]);
 
-  function onRegistered(agentId: string) {
-    setNotice({ detail: agentId, text: "Agent registered" });
-    // Replaces the form in the browser history, so Back does not return to it.
-    window.location.replace(`#agents/${agentId}`);
-  }
-
   const noticeBox =
     notice?.detail === detail ? (
       <Notice tone="success" role="status">
@@ -170,8 +164,8 @@ export function AgentsTab({ data, detail }: { data: DeveloperData; detail: strin
     return (
       <>
         <BackLink />
-        <PageHeader title="New agent" />
-        <RegisterAgent wallet={data.wallet} onRegistered={onRegistered} />
+        <PageHeader title="Register agent" />
+        <RegisterAgent wallet={data.wallet} />
       </>
     );
   }
