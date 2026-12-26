@@ -6,14 +6,22 @@ Node.js + Express + TypeScript API, Orchestrator, and agents.
 
 Read `/CLAUDE.md` before changing code.
 
-## What already runs
+## What runs now
 
 ```
-GET /api/health
-GET /api/agents
+GET  /api/health
+GET  /api/agents
+POST /api/tasks/plan
+POST /api/tasks/:id/confirm-funded
+GET  /api/tasks/:id
+POST /api/tasks/:id/approve
+POST /api/tasks/:id/dispute
+POST /api/tasks/:id/ruling
+GET  /preview/:taskId/
+GET  /preview/:taskId/*
 ```
 
-`GET /api/agents` returns the four pre-registered agents:
+`GET /api/agents` returns the four pre-registered agents with live reputation:
 
 - `frontend_agent`
 - `design_agent`
@@ -22,26 +30,21 @@ GET /api/agents
 
 All four use the Agent Demo wallet `0x6c6e5D82892b46382D24bca272da895Acd59dd76`.
 
-These routes are stubbed and return HTTP `501`:
+`POST /api/tasks/plan` calls the configured Claude or Grok API. If neither key is set, the route returns `503 LLM_NOT_CONFIGURED`. It does not invent a plan.
 
-- `POST /api/tasks/plan`
-- `POST /api/tasks/:id/confirm-funded`
-- `POST /api/tasks/:id/approve`
-- `POST /api/tasks/:id/dispute`
-- `POST /api/tasks/:id/ruling`
+`POST /api/tasks/:id/confirm-funded` reads the Arbitrum Sepolia receipt and escrow `getTask`. It does not trust the client body alone. After verification it starts the agent pipeline asynchronously.
 
-`GET /api/tasks/:id` returns `404` until a real task exists in the in-memory store.
-
-Do not replace a `501` with a fake successful plan, receipt, or ruling.
+The pipeline writes a real shoe store under `backend/generated/<taskId>/`. Frontend Agent hires Design Agent with `action: "subcontract_task"` and `hiredBy: "frontend_agent"`. Testing Agent checks that the files exist and that cart/checkout logic works before the task is marked `submitted`.
 
 ## Folder map
 
-- `src/index.ts` — Express, CORS, JSON
+- `src/index.ts` — process entry
+- `src/app.ts` — Express app, CORS, JSON, preview
 - `src/routes/` — HTTP routes
-- `src/orchestrator/` — decomposition and agent selection (stub)
-- `src/agents/` — pre-registered agent registry
-- `src/services/` — chain verification helpers
-- `src/store/` — in-memory task store
+- `src/orchestrator/` — LLM decomposition and agent selection
+- `src/agents/` — registry, pipeline, specialist agents
+- `src/services/` — LLM, chain verification, Pinata
+- `src/store/` — task, message, and reputation stores
 
 ## Frozen constants
 
@@ -63,7 +66,22 @@ Request and response types are in `/shared/types.ts`. Keep them in sync with the
 
 When confirm-funded / approve / dispute / ruling arrive, read the Arbitrum Sepolia receipt. Do not trust the client body alone.
 
-Escrow ABI and address will appear in `/shared/abi/AgentTrustEscrow.json` after Member 1 deploys.
+Escrow ABI and address must be present in `/shared/abi/AgentTrustEscrow.json` after Member 1 deploys. The backend does not invent an ABI.
+
+`GET /api/tasks/:id` returns `{ task }` plus a `messages` array of structured `AgentMessage` records so the live-run view can show subcontracting.
+
+## Environment
+
+Copy `.env.example` to `.env`. Required for a live demo:
+
+- `CLAUDE_API_KEY` or `GROK_API_KEY`
+- `ARBITRUM_SEPOLIA_RPC_URL`
+- `PINATA_JWT` for dispute evidence pinning
+- `/shared/abi/AgentTrustEscrow.json` after deploy
+
+Optional:
+
+- `AGENT_PRIVATE_KEY` — backend-only `submitWork` after Testing Agent verification. Never expose this to an LLM.
 
 ## AI assistant checklist
 
@@ -81,6 +99,7 @@ cd backend
 npm install
 copy .env.example .env
 npm run typecheck
+npm test
 npm run dev
 ```
 
@@ -88,6 +107,8 @@ API: `http://localhost:3001/api/health`
 
 ## Honesty
 
-Health and agent listing are real starter endpoints. Orchestrator execution, chain verification, and dispute recording are not implemented yet.
+Health, agent listing, planning, preview, and the agent pipeline are implemented. Chain routes verify receipts. They do not return fake hashes or rulings.
+
+On-chain `submitWork` runs only when `AGENT_PRIVATE_KEY` is set. Without that key, the off-chain task can still reach `submitted` after Testing Agent verification, but the escrow stays `Funded` until the agent wallet calls `submitWork`.
 
 Prior work disclosure lives in the root `README.md`, including [kleros-x402](https://github.com/kleros/kleros-x402) (MIT).
