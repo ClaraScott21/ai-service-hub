@@ -46,6 +46,7 @@ export function ClarifyQuestionsPanel({
 }) {
   const [step, setStep] = useState(0);
   const [otherOpen, setOtherOpen] = useState(false);
+  const [customDraft, setCustomDraft] = useState("");
   const questionsKey = questions.map((question) => `${question.id}:${question.question}`).join("|");
 
   const total = questions.length;
@@ -65,10 +66,13 @@ export function ClarifyQuestionsPanel({
   useEffect(() => {
     if (!current) {
       setOtherOpen(false);
+      setCustomDraft("");
       return;
     }
-    setOtherOpen(Boolean(parseClarifyAnswer(answers[current.id] ?? "", current.suggestions).custom));
-    // Open the custom field only when landing on a question that already has a typed answer.
+    const nextCustom = parseClarifyAnswer(answers[current.id] ?? "", current.suggestions).custom;
+    setCustomDraft(nextCustom);
+    setOtherOpen(Boolean(nextCustom.trim()));
+    // Reset the Other draft only when landing on a question, so typing spaces is not trimmed away.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id, questionsKey]);
 
@@ -85,7 +89,7 @@ export function ClarifyQuestionsPanel({
   }
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-800/80 bg-slate-950/80 shadow-xl">
+    <section className="min-w-0 max-w-full overflow-hidden rounded-2xl border border-slate-800/80 bg-slate-950/80 shadow-xl">
       <div className="h-1.5 bg-slate-800">
         <div
           className="h-full bg-cyan-400 transition-all duration-300 ease-out"
@@ -124,7 +128,7 @@ export function ClarifyQuestionsPanel({
                 key={option.title}
                 type="button"
                 aria-pressed={selected}
-                className={`flex w-full items-start gap-3 rounded-xl border p-3 text-left transition ${
+                className={`flex w-full min-w-0 items-start gap-3 rounded-xl border p-3 text-left transition ${
                   selected
                     ? "border-cyan-400 bg-cyan-500/10 shadow-[0_0_0_1px_rgba(34,211,238,0.35)]"
                     : "border-slate-800 bg-slate-900/80 hover:border-cyan-500/50 hover:shadow-[0_0_18px_rgba(34,211,238,0.12)]"
@@ -177,34 +181,36 @@ export function ClarifyQuestionsPanel({
           {otherOpen ? (
             <div className="border-t border-slate-800 px-3 py-3">
               <input
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30"
-                value={parsed.custom}
+                className="w-full min-w-0 rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30"
+                value={customDraft}
                 placeholder={current.placeholder}
-                onChange={(event) =>
+                onChange={(event) => {
+                  const nextCustom = event.target.value;
+                  setCustomDraft(nextCustom);
                   onAnswerChange(
                     current.id,
                     setClarifyCustomAnswer(
                       answers[current.id] ?? "",
                       current.suggestions,
-                      event.target.value,
+                      nextCustom,
                       current.selectMode
                     )
-                  )
-                }
+                  );
+                }}
               />
             </div>
           ) : null}
         </div>
 
         {questions.some((question) => (answers[question.id] ?? "").trim()) ? (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap gap-2">
             {questions.map((question, index) => {
               const value = (answers[question.id] ?? "").trim();
               if (!value) return null;
               return (
                 <span
                   key={question.id}
-                  className="max-w-full truncate rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-300"
+                  className="max-w-full break-words rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-300"
                   title={value}
                 >
                   Q{index + 1}: {value}

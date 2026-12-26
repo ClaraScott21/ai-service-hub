@@ -390,8 +390,8 @@ export function splitClarifyAnswer(answer: string): string[] {
 
 export function composeClarifyAnswer(selected: string[], custom: string): string {
   const parts = selected.map((part) => part.trim()).filter(Boolean);
-  const extra = custom.trim();
-  if (extra) parts.push(extra);
+  // Keep in-progress spaces so the Other field can type multi-word answers.
+  if (custom.length > 0) parts.push(custom);
   return parts.join(", ");
 }
 
@@ -403,18 +403,21 @@ export function parseClarifyAnswer(
   const selected: string[] = [];
   const customParts: string[] = [];
 
-  for (const part of splitClarifyAnswer(answer)) {
-    const match = suggestionLookup.get(part.toLowerCase());
+  for (const rawPart of answer.split(",")) {
+    const trimmed = rawPart.trim();
+    const match = trimmed ? suggestionLookup.get(trimmed.toLowerCase()) : undefined;
     if (match) {
       if (!selected.some((item) => item.toLowerCase() === match.toLowerCase())) {
         selected.push(match);
       }
-    } else {
-      customParts.push(part);
+    } else if (rawPart.length > 0) {
+      customParts.push(rawPart);
     }
   }
 
-  return { selected, custom: customParts.join(", ") };
+  let custom = customParts.join(",");
+  if (custom.startsWith(" ")) custom = custom.slice(1);
+  return { selected, custom };
 }
 
 export function toggleClarifyOption(

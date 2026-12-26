@@ -170,7 +170,7 @@ export function MarketplaceCreateTask() {
 
       <form
         onSubmit={onSubmit}
-        className="max-w-2xl space-y-5 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-6 shadow-xl"
+        className="min-w-0 max-w-2xl space-y-5 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-6 shadow-xl"
         noValidate
       >
         <div>
@@ -180,10 +180,11 @@ export function MarketplaceCreateTask() {
             Describe the work, set a USDC budget, and list the pass/fail checks.
           </p>
         </div>
-        <fieldset disabled={plan.isPending || isPaying} className="space-y-5 disabled:opacity-60">
-          <label className="block text-sm font-medium text-slate-200">
+        <fieldset disabled={plan.isPending || isPaying} className="min-w-0 space-y-5 disabled:opacity-60">
+          <label className="block text-sm font-medium text-slate-200" htmlFor="task-description">
             Task
             <textarea
+              id="task-description"
               className={FIELD_CLASS}
               rows={3}
               value={description}
@@ -233,9 +234,10 @@ export function MarketplaceCreateTask() {
               </span>
             ) : null}
           </div>
-          <label className="block text-sm font-medium text-slate-200">
+          <label className="block text-sm font-medium text-slate-200" htmlFor="task-criteria">
             Acceptance criteria (one per line)
             <textarea
+              id="task-criteria"
               className={FIELD_CLASS}
               rows={5}
               placeholder={
