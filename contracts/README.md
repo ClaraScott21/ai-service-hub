@@ -33,13 +33,18 @@ Arbitration cost is read live from KlerosCore. Never hardcode it.
 
 | Function | Caller | Effect |
 |---|---|---|
-| `createTask(agent, amount, acceptanceCriteriaHash, metadataUri)` | client | Pull USDC, status Funded, emit `TaskCreated` |
-| `submitWork(taskId, deliverableUri)` | assigned agent, Funded | Status Submitted, emit `WorkSubmitted` |
+| `createTask(agent, amount, acceptanceCriteriaHash, metadataUri)` | client | Pull USDC, status Funded, 3-day review window, emit `TaskCreated` |
+| `createTaskWithWindow(agent, amount, acceptanceCriteriaHash, metadataUri, reviewWindowSeconds)` | client | Same as `createTask` with a custom window (`>= 60` seconds) |
+| `submitWork(taskId, deliverableUri)` | assigned agent, Funded | Status Submitted, set `reviewDeadline`, emit `WorkSubmitted` and `ReviewWindowStarted` |
 | `approveWork(taskId)` | client, Submitted | Pay agent, emit `WorkApproved` and `PaymentReleased` |
+| `claimAfterTimeout(taskId)` | assigned agent, Submitted, after `reviewDeadline` | Pay agent if the client did not approve or dispute, emit `PaymentReleased` and `TimeoutClaimed` |
 | `raiseDispute(taskId, evidenceUri)` payable | client or agent, Submitted | Live fee, `createDispute(2, extraData)`, status Disputed, emit `DisputeRaised` |
+| `submitEvidence(taskId, evidenceUri)` | client or agent, Disputed | Post counter-evidence for Kleros jurors, emit `Evidence` and `CounterEvidenceSubmitted` |
 | `rule(disputeID, ruling)` | KlerosCore only | 1 pay agent, 2 refund client, 0 refund client |
 | `getArbitrationCost()` | anyone | Live fee in wei |
 | `getTask(taskId)` | anyone | Task struct |
+
+`claimAfterTimeout` reverts while the task is `Disputed`, `Released`, or `Refunded`. Contested funds stay locked until Kleros `rule()`. `submitEvidence` is only for an open dispute; empty URIs, non-parties, and any other status revert.
 
 ## AI assistant checklist
 
