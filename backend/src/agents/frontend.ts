@@ -1,9 +1,9 @@
 import type { Deliverable } from "../../../shared/types";
 import { HttpError } from "../errors";
 import { writeTaskFile } from "../paths";
-import { llmClient } from "../services/llm";
 import { runDesignAgent } from "./design";
-import { recordMessage } from "./messages";
+import { completeValidatedJson } from "./llm-retry";
+import { recordAgentFailure, recordMessage } from "./messages";
 import {
   SITE_FILES,
   asObject,
@@ -14,6 +14,7 @@ import {
   readTaskText,
   requireNonEmptyString,
   requireTask,
+  sanitizeHtml,
   taskBrief,
 } from "./site-validate";
 
@@ -77,75 +78,82 @@ export async function runFrontendAgent(taskId: string): Promise<Deliverable> {
     summary: "Frontend Agent is hiring Design Agent before building the site.",
   });
 
-  await runDesignAgent(taskId, "frontend_agent");
-
-  const tokens = readTaskText(taskId, SITE_FILES.tokens);
-  const stylesCss = readTaskText(taskId, SITE_FILES.styles);
-  let dataJson = "";
-  let storeJs = "";
   try {
-    dataJson = readTaskText(taskId, SITE_FILES.data);
-    storeJs = readTaskText(taskId, SITE_FILES.store);
-  } catch {
-    throw new HttpError(
-      500,
-      "MISSING_DELIVERABLE",
-      "Frontend Agent needs Backend Agent data.json and store.js before it can build the site"
+    await runDesignAgent(taskId, "frontend_agent");
+
+    const tokens = readTaskText(taskId, SITE_FILES.tokens);
+    const stylesCss = readTaskText(taskId, SITE_FILES.styles);
+    let dataJson = "";
+    let storeJs = "";
+    try {
+      dataJson = readTaskText(taskId, SITE_FILES.data);
+      storeJs = readTaskText(taskId, SITE_FILES.store);
+    } catch {
+      throw new HttpError(
+        500,
+        "MISSING_DELIVERABLE",
+        "Frontend Agent needs Backend Agent data.json and store.js before it can build the site"
+      );
+    }
+
+    const { indexHtml, appJs } = await completeValidatedJson(
+      FRONTEND_AGENT_SYSTEM_PROMPT,
+      JSON.stringify(
+        {
+          ...taskBrief(task),
+          designTokens: JSON.parse(tokens),
+          stylesCss,
+          data: JSON.parse(dataJson),
+          storeJs,
+          requiredRelativeAssets: [
+            `./${SITE_FILES.styles}`,
+            `./${SITE_FILES.logo}`,
+            `./${SITE_FILES.data}`,
+            `./${SITE_FILES.store}`,
+            `./${SITE_FILES.app}`,
+          ],
+        },
+        null,
+        2
+      ),
+      (raw) => {
+        const output = asObject(raw, "Frontend Agent output");
+        const nextHtml = sanitizeHtml(requireNonEmptyString(output.indexHtml, "indexHtml"));
+        const nextJs = requireNonEmptyString(output.appJs, "appJs");
+
+        assertHtmlDocument(nextHtml);
+        assertJsSyntax(nextJs, SITE_FILES.app);
+        assertNoExternalNetworkDeps(nextHtml, SITE_FILES.index);
+        assertNoExternalNetworkDeps(nextJs, SITE_FILES.app);
+        return { indexHtml: nextHtml, appJs: nextJs };
+      }
     );
+
+    writeTaskFile(taskId, SITE_FILES.index, indexHtml.trim() + "\n");
+    writeTaskFile(taskId, SITE_FILES.app, appJs.trim() + "\n");
+
+    const deliverable: Deliverable = {
+      type: "website",
+      location: `generated/${taskId}/${SITE_FILES.index}`,
+      previewUrl: `/preview/${taskId}/`,
+      summary: "Frontend Agent wrote a custom interactive website after subcontracting Design Agent.",
+      verified: false,
+    };
+
+    recordMessage({
+      taskId,
+      fromAgent: "frontend_agent",
+      toAgent: "orchestrator",
+      action: "deliverable_ready",
+      status: "completed",
+      deliverable,
+      summary: deliverable.summary,
+      evidence: [`generated/${taskId}/${SITE_FILES.index}`, `generated/${taskId}/${SITE_FILES.app}`],
+    });
+
+    return deliverable;
+  } catch (error) {
+    recordAgentFailure(taskId, "frontend_agent", "orchestrator", error);
+    throw error;
   }
-
-  const raw = await llmClient.completeJson(
-    FRONTEND_AGENT_SYSTEM_PROMPT,
-    JSON.stringify(
-      {
-        ...taskBrief(task),
-        designTokens: JSON.parse(tokens),
-        stylesCss,
-        data: JSON.parse(dataJson),
-        storeJs,
-        requiredRelativeAssets: [
-          `./${SITE_FILES.styles}`,
-          `./${SITE_FILES.logo}`,
-          `./${SITE_FILES.data}`,
-          `./${SITE_FILES.store}`,
-          `./${SITE_FILES.app}`,
-        ],
-      },
-      null,
-      2
-    )
-  );
-
-  const output = asObject(raw, "Frontend Agent output");
-  const indexHtml = requireNonEmptyString(output.indexHtml, "indexHtml");
-  const appJs = requireNonEmptyString(output.appJs, "appJs");
-
-  assertHtmlDocument(indexHtml);
-  assertJsSyntax(appJs, SITE_FILES.app);
-  assertNoExternalNetworkDeps(indexHtml, SITE_FILES.index);
-  assertNoExternalNetworkDeps(appJs, SITE_FILES.app);
-
-  writeTaskFile(taskId, SITE_FILES.index, indexHtml.trim() + "\n");
-  writeTaskFile(taskId, SITE_FILES.app, appJs.trim() + "\n");
-
-  const deliverable: Deliverable = {
-    type: "website",
-    location: `generated/${taskId}/${SITE_FILES.index}`,
-    previewUrl: `/preview/${taskId}/`,
-    summary: "Frontend Agent wrote a custom interactive website after subcontracting Design Agent.",
-    verified: false,
-  };
-
-  recordMessage({
-    taskId,
-    fromAgent: "frontend_agent",
-    toAgent: "orchestrator",
-    action: "deliverable_ready",
-    status: "completed",
-    deliverable,
-    summary: deliverable.summary,
-    evidence: [`generated/${taskId}/${SITE_FILES.index}`, `generated/${taskId}/${SITE_FILES.app}`],
-  });
-
-  return deliverable;
 }

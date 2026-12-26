@@ -1,15 +1,17 @@
 import type { Deliverable } from "../../../shared/types";
 import { writeTaskFile } from "../paths";
-import { llmClient } from "../services/llm";
-import { recordMessage } from "./messages";
+import { completeValidatedJson } from "./llm-retry";
+import { recordAgentFailure, recordMessage } from "./messages";
 import {
   SITE_FILES,
   asObject,
   assertNoExternalNetworkDeps,
   assertSvg,
   invalidLlmOutput,
+  normalizeHexColor,
   requireNonEmptyString,
   requireTask,
+  sanitizeCss,
   taskBrief,
 } from "./site-validate";
 
@@ -38,18 +40,42 @@ Rules:
 - logoSvg must be valid SVG with an <svg> root and no <script> tags.
 - Do not invent a different product than the client asked for.`;
 
-function requirePalette(value: unknown): Record<string, string> {
+export function requirePalette(value: unknown): Record<string, string> {
   const palette = asObject(value, "palette");
   const keys = ["ink", "accent", "background", "card", "muted"];
   const next: Record<string, string> = {};
   for (const key of keys) {
     const color = requireNonEmptyString(palette[key], `palette.${key}`);
-    if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color.trim())) {
+    const normalized = normalizeHexColor(color);
+    if (!normalized) {
       throw invalidLlmOutput(`palette.${key} must be a hex color`);
     }
-    next[key] = color.trim();
+    next[key] = normalized;
   }
   return next;
+}
+
+export interface DesignAgentOutput {
+  brandName: string;
+  tagline: string;
+  palette: Record<string, string>;
+  stylesCss: string;
+  logoSvg: string;
+}
+
+export function parseDesignAgentOutput(raw: unknown): DesignAgentOutput {
+  const output = asObject(raw, "Design Agent output");
+  const brandName = requireNonEmptyString(output.brandName, "brandName");
+  const tagline = requireNonEmptyString(output.tagline, "tagline");
+  const palette = requirePalette(output.palette);
+  const stylesCss = sanitizeCss(requireNonEmptyString(output.stylesCss, "stylesCss"));
+  const logoSvg = requireNonEmptyString(output.logoSvg, "logoSvg");
+
+  assertSvg(logoSvg);
+  assertNoExternalNetworkDeps(stylesCss, SITE_FILES.styles);
+  assertNoExternalNetworkDeps(logoSvg, SITE_FILES.logo);
+
+  return { brandName, tagline, palette, stylesCss, logoSvg };
 }
 
 export async function runDesignAgent(taskId: string, hiredBy: string): Promise<Deliverable> {
@@ -69,69 +95,64 @@ export async function runDesignAgent(taskId: string, hiredBy: string): Promise<D
     summary: "Frontend Agent subcontracted Design Agent for a custom logo, brand, and styling.",
   });
 
-  const raw = await llmClient.completeJson(
-    DESIGN_AGENT_SYSTEM_PROMPT,
-    JSON.stringify(
-      {
-        ...taskBrief(task),
-        hiredBy,
-        outputFiles: [SITE_FILES.logo, SITE_FILES.styles, SITE_FILES.tokens],
-      },
-      null,
-      2
-    )
-  );
+  try {
+    const { brandName, tagline, palette, stylesCss, logoSvg } = await completeValidatedJson(
+      DESIGN_AGENT_SYSTEM_PROMPT,
+      JSON.stringify(
+        {
+          ...taskBrief(task),
+          hiredBy,
+          outputFiles: [SITE_FILES.logo, SITE_FILES.styles, SITE_FILES.tokens],
+        },
+        null,
+        2
+      ),
+      parseDesignAgentOutput
+    );
 
-  const output = asObject(raw, "Design Agent output");
-  const brandName = requireNonEmptyString(output.brandName, "brandName");
-  const tagline = requireNonEmptyString(output.tagline, "tagline");
-  const palette = requirePalette(output.palette);
-  const stylesCss = requireNonEmptyString(output.stylesCss, "stylesCss");
-  const logoSvg = requireNonEmptyString(output.logoSvg, "logoSvg");
+    writeTaskFile(taskId, SITE_FILES.logo, logoSvg.trim() + "\n");
+    writeTaskFile(taskId, SITE_FILES.styles, stylesCss.trim() + "\n");
+    writeTaskFile(
+      taskId,
+      SITE_FILES.tokens,
+      JSON.stringify(
+        {
+          brandName,
+          tagline,
+          palette,
+          hiredBy,
+          producedBy: "design_agent",
+        },
+        null,
+        2
+      )
+    );
 
-  assertSvg(logoSvg);
-  assertNoExternalNetworkDeps(stylesCss, SITE_FILES.styles);
-  assertNoExternalNetworkDeps(logoSvg, SITE_FILES.logo);
+    const deliverable: Deliverable = {
+      type: "design",
+      location: `generated/${taskId}/${SITE_FILES.logo}`,
+      summary: `Design Agent wrote a custom ${brandName} logo, styles.css, and design-tokens.json for this task.`,
+      verified: false,
+    };
 
-  writeTaskFile(taskId, SITE_FILES.logo, logoSvg.trim() + "\n");
-  writeTaskFile(taskId, SITE_FILES.styles, stylesCss.trim() + "\n");
-  writeTaskFile(
-    taskId,
-    SITE_FILES.tokens,
-    JSON.stringify(
-      {
-        brandName,
-        tagline,
-        palette,
-        hiredBy,
-        producedBy: "design_agent",
-      },
-      null,
-      2
-    )
-  );
+    recordMessage({
+      taskId,
+      fromAgent: "design_agent",
+      toAgent: hiredBy,
+      action: "deliverable_ready",
+      status: "completed",
+      deliverable,
+      summary: deliverable.summary,
+      evidence: [
+        `generated/${taskId}/${SITE_FILES.logo}`,
+        `generated/${taskId}/${SITE_FILES.styles}`,
+        `generated/${taskId}/${SITE_FILES.tokens}`,
+      ],
+    });
 
-  const deliverable: Deliverable = {
-    type: "design",
-    location: `generated/${taskId}/${SITE_FILES.logo}`,
-    summary: `Design Agent wrote a custom ${brandName} logo, styles.css, and design-tokens.json for this task.`,
-    verified: false,
-  };
-
-  recordMessage({
-    taskId,
-    fromAgent: "design_agent",
-    toAgent: hiredBy,
-    action: "deliverable_ready",
-    status: "completed",
-    deliverable,
-    summary: deliverable.summary,
-    evidence: [
-      `generated/${taskId}/${SITE_FILES.logo}`,
-      `generated/${taskId}/${SITE_FILES.styles}`,
-      `generated/${taskId}/${SITE_FILES.tokens}`,
-    ],
-  });
-
-  return deliverable;
+    return deliverable;
+  } catch (error) {
+    recordAgentFailure(taskId, "design_agent", hiredBy, error);
+    throw error;
+  }
 }

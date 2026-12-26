@@ -1,7 +1,7 @@
 import type { Deliverable } from "../../../shared/types";
 import { writeTaskFile } from "../paths";
-import { llmClient } from "../services/llm";
-import { recordMessage } from "./messages";
+import { completeValidatedJson } from "./llm-retry";
+import { recordAgentFailure, recordMessage } from "./messages";
 import {
   SITE_FILES,
   asObject,
@@ -55,44 +55,51 @@ export async function runBackendAgent(taskId: string): Promise<Deliverable> {
     status: "running",
   });
 
-  const raw = await llmClient.completeJson(
-    BACKEND_AGENT_SYSTEM_PROMPT,
-    JSON.stringify(
-      {
-        ...taskBrief(task),
-        outputFiles: [SITE_FILES.data, SITE_FILES.store],
-      },
-      null,
-      2
-    )
-  );
+  try {
+    const { data, storeJs } = await completeValidatedJson(
+      BACKEND_AGENT_SYSTEM_PROMPT,
+      JSON.stringify(
+        {
+          ...taskBrief(task),
+          outputFiles: [SITE_FILES.data, SITE_FILES.store],
+        },
+        null,
+        2
+      ),
+      (raw) => {
+        const output = asObject(raw, "Backend Agent output");
+        const nextData = assertRichData(output.data);
+        const nextStoreJs = requireNonEmptyString(output.storeJs, "storeJs");
+        assertJsSyntax(nextStoreJs, SITE_FILES.store);
+        assertNoExternalNetworkDeps(nextStoreJs, SITE_FILES.store);
+        return { data: nextData, storeJs: nextStoreJs };
+      }
+    );
 
-  const output = asObject(raw, "Backend Agent output");
-  const data = assertRichData(output.data);
-  const storeJs = requireNonEmptyString(output.storeJs, "storeJs");
-  assertJsSyntax(storeJs, SITE_FILES.store);
-  assertNoExternalNetworkDeps(storeJs, SITE_FILES.store);
+    writeTaskFile(taskId, SITE_FILES.data, JSON.stringify(data, null, 2) + "\n");
+    writeTaskFile(taskId, SITE_FILES.store, storeJs.trim() + "\n");
 
-  writeTaskFile(taskId, SITE_FILES.data, JSON.stringify(data, null, 2) + "\n");
-  writeTaskFile(taskId, SITE_FILES.store, storeJs.trim() + "\n");
+    const deliverable: Deliverable = {
+      type: "api",
+      location: `generated/${taskId}/${SITE_FILES.data}`,
+      summary: "Backend Agent wrote domain data.json and client-side store.js for this task.",
+      verified: false,
+    };
 
-  const deliverable: Deliverable = {
-    type: "api",
-    location: `generated/${taskId}/${SITE_FILES.data}`,
-    summary: "Backend Agent wrote domain data.json and client-side store.js for this task.",
-    verified: false,
-  };
+    recordMessage({
+      taskId,
+      fromAgent: "backend_agent",
+      toAgent: "orchestrator",
+      action: "deliverable_ready",
+      status: "completed",
+      deliverable,
+      summary: deliverable.summary,
+      evidence: [`generated/${taskId}/${SITE_FILES.data}`, `generated/${taskId}/${SITE_FILES.store}`],
+    });
 
-  recordMessage({
-    taskId,
-    fromAgent: "backend_agent",
-    toAgent: "orchestrator",
-    action: "deliverable_ready",
-    status: "completed",
-    deliverable,
-    summary: deliverable.summary,
-    evidence: [`generated/${taskId}/${SITE_FILES.data}`, `generated/${taskId}/${SITE_FILES.store}`],
-  });
-
-  return deliverable;
+    return deliverable;
+  } catch (error) {
+    recordAgentFailure(taskId, "backend_agent", "orchestrator", error);
+    throw error;
+  }
 }
