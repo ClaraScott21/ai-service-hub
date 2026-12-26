@@ -7,6 +7,7 @@ import { ErrorMessage } from "../components/ErrorMessage";
 import { PlanSummary } from "../components/PlanSummary";
 import { useCurrentTask } from "../context/CurrentTaskContext";
 import { useAgents } from "../hooks/useAgents";
+import { useIsPaying } from "../hooks/usePayment";
 import { taskQueryKey, useTask } from "../hooks/useTask";
 import { useWallet } from "../hooks/useWallet";
 import { formatUsdcPrice, parseUsdcInput } from "../lib/format";
@@ -29,6 +30,7 @@ export function MarketplaceCreateTask() {
   const wallet = useWallet();
   const { taskId, setTaskId } = useCurrentTask();
   const agents = useAgents();
+  const isPaying = useIsPaying();
   const currentTask = useTask(taskId);
 
   const [description, setDescription] = useState(
@@ -38,7 +40,7 @@ export function MarketplaceCreateTask() {
   const [criteria, setCriteria] = useState("");
   const [isConfirmed, setIsConfirmed] = useState(false);
   // Remembers which plan was accepted, so a new plan always starts unticked.
-  // The payment step must check isFinalListAccepted before any wallet request.
+  // The payment step checks isFinalListAccepted before any wallet request.
   const [acceptedPlan, setAcceptedPlan] = useState<string | null>(null);
   const currentPlan = currentTask.data
     ? `${currentTask.data.id}:${currentTask.data.acceptanceCriteria}`
@@ -60,7 +62,7 @@ export function MarketplaceCreateTask() {
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (plan.isPending) return;
+    if (plan.isPending || isPaying) return;
     plan.reset();
     setFormError(null);
 
@@ -99,7 +101,7 @@ export function MarketplaceCreateTask() {
 
       <form onSubmit={onSubmit} className="max-w-2xl space-y-4" noValidate>
         <h3 className="text-lg font-semibold">Create a task</h3>
-        <fieldset disabled={plan.isPending} className="space-y-4 disabled:opacity-60">
+        <fieldset disabled={plan.isPending || isPaying} className="space-y-4 disabled:opacity-60">
           <label className="block text-sm">
             Task
             <textarea
