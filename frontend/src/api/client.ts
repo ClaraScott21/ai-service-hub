@@ -15,7 +15,7 @@ import type {
   RulingTaskResponse,
 } from "@shared/types";
 
-export const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:3001";
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
 /** An error from the backend, with its code (for example "LLM_NOT_CONFIGURED"). */
 export class ApiRequestError extends Error {
@@ -38,7 +38,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     });
   } catch {
     throw new ApiRequestError(
-      `Cannot reach the backend at ${API_BASE}. Check that it is running.`,
+      `Cannot reach the backend at ${API_BASE || "this origin"}. Check that it is running.`,
       "NETWORK_ERROR"
     );
   }

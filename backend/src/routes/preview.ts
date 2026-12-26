@@ -3,12 +3,13 @@ import path from "path";
 import { Router } from "express";
 import { HttpError, sendError } from "../errors";
 import { contentTypeFor, resolveSafeTaskPath, taskOutputDir } from "../paths";
+import { restoreDeliverableFile } from "../persist";
 import { taskStore } from "../store/memory";
 import { requireTaskId } from "../validation";
 
 export const previewRouter = Router();
 
-function servePreview(taskIdParam: string, relativePath: string, res: import("express").Response) {
+async function servePreview(taskIdParam: string, relativePath: string, res: import("express").Response) {
   try {
     const taskId = requireTaskId(taskIdParam);
     const task = taskStore.get(taskId);
@@ -20,6 +21,10 @@ function servePreview(taskIdParam: string, relativePath: string, res: import("ex
     let filePath = resolveSafeTaskPath(taskId, requested);
     if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
       filePath = path.join(filePath, "index.html");
+    }
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+      const restored = await restoreDeliverableFile(taskId, requested);
+      if (restored) filePath = restored;
     }
     if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
       throw new HttpError(404, "PREVIEW_NOT_FOUND", "Preview file not found");
@@ -40,14 +45,14 @@ function servePreview(taskIdParam: string, relativePath: string, res: import("ex
 }
 
 previewRouter.get("/preview/:taskId", (req, res) => {
-  servePreview(req.params.taskId, "index.html", res);
+  void servePreview(req.params.taskId, "index.html", res);
 });
 
 previewRouter.get("/preview/:taskId/", (req, res) => {
-  servePreview(req.params.taskId, "index.html", res);
+  void servePreview(req.params.taskId, "index.html", res);
 });
 
 previewRouter.get("/preview/:taskId/*", (req, res) => {
   const wildcard = (req.params as Record<string, string>)[0] || "";
-  servePreview(req.params.taskId, wildcard, res);
+  void servePreview(req.params.taskId, wildcard, res);
 });

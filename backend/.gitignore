@@ -6,3 +6,4 @@ data/
 dist/
 coverage/
 *.log
+.pglite/

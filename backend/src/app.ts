@@ -5,9 +5,11 @@ import { agentsRouter } from "./routes/agents";
 import { healthRouter } from "./routes/health";
 import { previewRouter } from "./routes/preview";
 import { tasksRouter } from "./routes/tasks";
+import { attachFrontendStatic } from "./static";
 
 export function createApp() {
   const app = express();
+  app.set("trust proxy", 1);
   app.use(cors({ origin: getFrontendOrigin() }));
   app.use(express.json({ limit: "1mb" }));
 
@@ -15,6 +17,8 @@ export function createApp() {
   app.use("/api", agentsRouter);
   app.use("/api", tasksRouter);
   app.use(previewRouter);
+
+  attachFrontendStatic(app);
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found", code: "NOT_FOUND" });

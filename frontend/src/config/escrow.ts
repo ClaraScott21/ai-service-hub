@@ -18,5 +18,7 @@ export const ESCROW_ABI = escrow.abi as Abi;
  * submitted (backend/src/agents/pipeline.ts). If the backend sends one, it is used.
  */
 export function metadataUriFor(task: TaskRecord): string {
-  return task.metadataUri || `${API_BASE.replace(/\/$/, "")}/preview/${task.id}/`;
+  const base =
+    API_BASE || (typeof window !== "undefined" ? window.location.origin : "");
+  return task.metadataUri || `${base.replace(/\/$/, "")}/preview/${task.id}/`;
 }
