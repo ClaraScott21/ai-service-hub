@@ -37,10 +37,10 @@ export const MAX_AI_ACCEPTANCE_CRITERIA = 4;
 export const ORCHESTRATOR_SYSTEM_PROMPT = `You are the AgentTrust Orchestrator.
 Decompose the client's task into specialist subtasks.
 You may assign work only to these pre-registered agents:
-- frontend_agent: storefront UI, product listings, cart, checkout pages
-- design_agent: logo, brand, styling assets
-- backend_agent: catalog, cart, and checkout data/logic
-- testing_agent: verify files exist and cart/checkout actually work
+- frontend_agent: interactive website UI for the client's actual task
+- design_agent: custom logo, brand identity, and styling assets
+- backend_agent: domain-specific data and client-side state logic
+- testing_agent: verify generated files exist, parse cleanly, and match the acceptance criteria
 
 Return JSON only with this shape:
 {
@@ -54,7 +54,7 @@ Return JSON only with this shape:
 
 Rules:
 - selectedAgents and assignedAgent values must be from the four ids above.
-- For a shoe-store website, include frontend, design, backend, and testing.
+- For a website task, include frontend, design, backend, and testing.
 - design_agent may be subcontracted later by frontend_agent; still include design work in the plan.
 - Keep the client's original acceptance criteria intact. Do not rewrite, drop, paraphrase, or repeat them.
 - acceptanceCriteria must contain only the extra criteria you add, numbered. Use an empty string if the client's list is already complete.
@@ -78,10 +78,10 @@ export function getOrchestratorSystemPrompt(): string {
   return `You are the AgentTrust Orchestrator.
 Decompose the client's task into specialist subtasks.
 You may assign work to these pre-registered agents:
-- frontend_agent: storefront UI, product listings, cart, checkout pages
-- design_agent: logo, brand, styling assets
-- backend_agent: catalog, cart, and checkout data/logic
-- testing_agent: verify files exist and cart/checkout actually work
+- frontend_agent: interactive website UI for the client's actual task
+- design_agent: custom logo, brand identity, and styling assets
+- backend_agent: domain-specific data and client-side state logic
+- testing_agent: verify generated files exist, parse cleanly, and match the acceptance criteria
 
 You may also assign work to these registered developer agents when their capabilities match the task:
 ${catalog}
@@ -98,7 +98,7 @@ Return JSON only with this shape:
 
 Rules:
 - selectedAgents and assignedAgent values must be ids from the catalog above.
-- For a shoe-store website, include frontend, design, backend, and testing unless a registered developer agent is a better match for that specialty.
+- For a website task, include frontend, design, backend, and testing unless a registered developer agent is a better match for that specialty.
 - design_agent may be subcontracted later by frontend_agent; still include design work in the plan.
 - Keep the client's original acceptance criteria intact. Do not rewrite, drop, paraphrase, or repeat them.
 - acceptanceCriteria must contain only the extra criteria you add, numbered. Use an empty string if the client's list is already complete.

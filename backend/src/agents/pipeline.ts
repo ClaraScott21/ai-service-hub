@@ -78,8 +78,8 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
           SubtaskStatus.Completed,
           {
             type: "design",
-            location: `generated/${taskId}/assets/logo.svg`,
-            summary: "Design Agent delivered logo and brand assets after being hired by frontend_agent.",
+            location: `generated/${taskId}/logo.svg`,
+            summary: "Design Agent delivered a custom logo and brand assets after being hired by frontend_agent.",
             verified: false,
           }
         ),
@@ -252,7 +252,24 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
   } catch (error) {
     const current = taskStore.get(taskId);
     if (current) {
-      taskStore.set({ ...current, status: TaskStatus.Failed });
+      const summary = error instanceof Error ? error.message : String(error);
+      recordMessage({
+        taskId,
+        fromAgent: "orchestrator",
+        toAgent: "client",
+        action: "pipeline_failed",
+        status: "failed",
+        summary,
+      });
+      taskStore.set({
+        ...current,
+        status: TaskStatus.Failed,
+        subtasks: current.subtasks.map((subtask) =>
+          subtask.status === SubtaskStatus.Running
+            ? { ...subtask, status: SubtaskStatus.Failed }
+            : subtask
+        ),
+      });
     }
     throw error;
   } finally {

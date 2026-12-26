@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { runBackendAgent } from "../src/agents/backend-agent";
 import { runFrontendAgent } from "../src/agents/frontend";
-import { taskStore } from "../src/store/memory";
 import { TaskStatus } from "../../shared/types";
 import { resolveSafeTaskPath } from "../src/paths";
-import { CLIENT, installMocks, startTestServer } from "./helpers";
+import { CLIENT, installMocks, seedTask, startTestServer } from "./helpers";
 
 describe("GET /preview/:taskId", () => {
   let server: Awaited<ReturnType<typeof startTestServer>>;
@@ -14,19 +13,12 @@ describe("GET /preview/:taskId", () => {
   before(async () => {
     installMocks();
     server = await startTestServer();
-    const now = new Date().toISOString();
-    taskStore.set({
-      id: taskId,
+    seedTask(taskId, {
       clientWallet: CLIENT,
-      description: "preview",
-      budgetUsdc: "10000000",
+      description: "preview coffee shop",
       status: TaskStatus.Submitted,
       selectedAgents: ["frontend_agent"],
-      subtasks: [],
-      deliverables: [],
       acceptanceCriteria: "preview",
-      createdAt: now,
-      updatedAt: now,
     });
     await runBackendAgent(taskId);
     await runFrontendAgent(taskId);
@@ -41,11 +33,12 @@ describe("GET /preview/:taskId", () => {
     const html = await response.text();
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type") || "", /text\/html/);
-    assert.match(html, /data-product-listings/);
+    assert.match(html, /logo\.svg/);
+    assert.match(html, /styles\.css/);
   });
 
   it("serves CSS with the correct content type", async () => {
-    const response = await fetch(`${server.baseUrl}/preview/${taskId}/css/brand.css`);
+    const response = await fetch(`${server.baseUrl}/preview/${taskId}/styles.css`);
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type") || "", /text\/css/);
   });
