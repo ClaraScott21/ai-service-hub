@@ -1,5 +1,7 @@
 import express from "express";
-import app from "./src/index";
+import { bootstrapApp } from "./src/bootstrap";
+
+const app = await bootstrapApp();
 
 void express;
 
