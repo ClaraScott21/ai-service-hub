@@ -1,10 +1,19 @@
 export type PromptTopic = "store" | "portfolio" | "dashboard" | "booking" | "general";
 
+export type ClarifySelectMode = "single" | "multi";
+
+export type ClarifyOption = {
+  title: string;
+  description?: string;
+};
+
 export type ClarifyQuestion = {
   id: string;
   question: string;
   suggestions: string[];
   placeholder: string;
+  selectMode: ClarifySelectMode;
+  options: ClarifyOption[];
 };
 
 export type ClarifyAnswers = Record<string, string>;
@@ -129,118 +138,225 @@ export function detectPromptTopic(description: string, acceptanceCriteria = ""):
   return "general";
 }
 
+function makeQuestion(
+  id: string,
+  question: string,
+  selectMode: ClarifySelectMode,
+  options: ClarifyOption[],
+  placeholder: string
+): ClarifyQuestion {
+  return {
+    id,
+    question,
+    selectMode,
+    options,
+    suggestions: options.map((option) => option.title),
+    placeholder,
+  };
+}
+
 function questionsForTopic(topic: PromptTopic): ClarifyQuestion[] {
   if (topic === "store") {
     return [
-      {
-        id: FEATURE_QUESTION_ID,
-        question: "What must a shopper be able to do on this store?",
-        suggestions: ["See products and prices", "Add items to a cart", "Check out", "Search for a product"],
-        placeholder: "Example: see shoes, add to cart, and check out",
-      },
-      {
-        id: STYLE_QUESTION_ID,
-        question: "How should the store look?",
-        suggestions: ["Clean and simple", "Bold colors", "Dark theme", "Lots of product photos"],
-        placeholder: "Example: clean layout with large shoe photos",
-      },
-      {
-        id: NOT_INCLUDED_QUESTION_ID,
-        question: "What is not included, so the pass/fail list stays clear?",
-        suggestions: ["Real card payments", "User login", "Shipping tracking", "Admin dashboard"],
-        placeholder: "Example: real payments and user login are not included",
-      },
+      makeQuestion(
+        FEATURE_QUESTION_ID,
+        "What must a shopper be able to do on this store?",
+        "multi",
+        [
+          { title: "See products and prices", description: "Browse the catalog with visible prices" },
+          { title: "Add items to a cart", description: "Collect items before paying" },
+          { title: "Check out", description: "Complete a simple checkout flow" },
+          { title: "Search for a product", description: "Find items by name or keyword" },
+        ],
+        "Example: see shoes, add to cart, and check out"
+      ),
+      makeQuestion(
+        STYLE_QUESTION_ID,
+        "How should the store look?",
+        "single",
+        [
+          { title: "Clean and simple", description: "Plenty of space and easy-to-read type" },
+          { title: "Bold colors", description: "High-contrast accents and strong headings" },
+          { title: "Dark theme", description: "Dark background with light text" },
+          { title: "Lots of product photos", description: "Large images lead each listing" },
+        ],
+        "Example: clean layout with large shoe photos"
+      ),
+      makeQuestion(
+        NOT_INCLUDED_QUESTION_ID,
+        "What is not included, so the pass/fail list stays clear?",
+        "multi",
+        [
+          { title: "Real card payments", description: "Checkout can stay a demo flow" },
+          { title: "User login", description: "No accounts or saved profiles" },
+          { title: "Shipping tracking", description: "No live delivery updates" },
+          { title: "Admin dashboard", description: "No back-office inventory tools" },
+        ],
+        "Example: real payments and user login are not included"
+      ),
     ];
   }
 
   if (topic === "portfolio") {
     return [
-      {
-        id: FEATURE_QUESTION_ID,
-        question: "Which pages or sections must this site include?",
-        suggestions: ["Home page", "About me", "Work samples", "Contact form"],
-        placeholder: "Example: home, about, work samples, and contact",
-      },
-      {
-        id: STYLE_QUESTION_ID,
-        question: "How should the portfolio look?",
-        suggestions: ["Clean and simple", "Lots of photos", "Dark theme", "Bold headings"],
-        placeholder: "Example: lots of project photos on a clean page",
-      },
-      {
-        id: NOT_INCLUDED_QUESTION_ID,
-        question: "What is not included, so the pass/fail list stays clear?",
-        suggestions: ["Blog", "User login", "Online payments", "Live chat"],
-        placeholder: "Example: no blog and no user login",
-      },
+      makeQuestion(
+        FEATURE_QUESTION_ID,
+        "Which pages or sections must this site include?",
+        "multi",
+        [
+          { title: "Home page", description: "A clear first screen with the main intro" },
+          { title: "About me", description: "A short bio or background section" },
+          { title: "Work samples", description: "Projects or case studies to browse" },
+          { title: "Contact form", description: "A way to send a message" },
+        ],
+        "Example: home, about, work samples, and contact"
+      ),
+      makeQuestion(
+        STYLE_QUESTION_ID,
+        "How should the portfolio look?",
+        "single",
+        [
+          { title: "Clean and simple", description: "Quiet layout that keeps the work in focus" },
+          { title: "Lots of photos", description: "Large images of projects and process" },
+          { title: "Dark theme", description: "Dark background with light text" },
+          { title: "Bold headings", description: "Large type and strong section titles" },
+        ],
+        "Example: lots of project photos on a clean page"
+      ),
+      makeQuestion(
+        NOT_INCLUDED_QUESTION_ID,
+        "What is not included, so the pass/fail list stays clear?",
+        "multi",
+        [
+          { title: "Blog", description: "No articles or news posts" },
+          { title: "User login", description: "No accounts or saved profiles" },
+          { title: "Online payments", description: "No checkout or paid downloads" },
+          { title: "Live chat", description: "No real-time messaging widget" },
+        ],
+        "Example: no blog and no user login"
+      ),
     ];
   }
 
   if (topic === "dashboard") {
     return [
-      {
-        id: FEATURE_QUESTION_ID,
-        question: "What should this dashboard help someone see or do?",
-        suggestions: ["See totals at a glance", "Filter by date", "See a chart", "Export a list"],
-        placeholder: "Example: see sales totals and filter by date",
-      },
-      {
-        id: STYLE_QUESTION_ID,
-        question: "How should the dashboard look?",
-        suggestions: ["Clean and simple", "Dark theme", "Big numbers", "Colorful charts"],
-        placeholder: "Example: big numbers and one simple chart",
-      },
-      {
-        id: NOT_INCLUDED_QUESTION_ID,
-        question: "What is not included, so the pass/fail list stays clear?",
-        suggestions: ["User login", "Live company data", "Payments", "Email alerts"],
-        placeholder: "Example: no live company data and no user login",
-      },
+      makeQuestion(
+        FEATURE_QUESTION_ID,
+        "What should this dashboard help someone see or do?",
+        "multi",
+        [
+          { title: "See totals at a glance", description: "Key numbers visible on the first screen" },
+          { title: "Filter by date", description: "Narrow the view to a chosen range" },
+          { title: "See a chart", description: "One simple visual of the main metric" },
+          { title: "Export a list", description: "Download the current table or rows" },
+        ],
+        "Example: see sales totals and filter by date"
+      ),
+      makeQuestion(
+        STYLE_QUESTION_ID,
+        "How should the dashboard look?",
+        "single",
+        [
+          { title: "Clean and simple", description: "Quiet cards and easy scanning" },
+          { title: "Dark theme", description: "Dark background with light text" },
+          { title: "Big numbers", description: "Totals stand out at a large size" },
+          { title: "Colorful charts", description: "Charts use distinct accent colors" },
+        ],
+        "Example: big numbers and one simple chart"
+      ),
+      makeQuestion(
+        NOT_INCLUDED_QUESTION_ID,
+        "What is not included, so the pass/fail list stays clear?",
+        "multi",
+        [
+          { title: "User login", description: "No accounts or saved profiles" },
+          { title: "Live company data", description: "Sample or static numbers are enough" },
+          { title: "Payments", description: "No billing or checkout" },
+          { title: "Email alerts", description: "No automated notifications" },
+        ],
+        "Example: no live company data and no user login"
+      ),
     ];
   }
 
   if (topic === "booking") {
     return [
-      {
-        id: FEATURE_QUESTION_ID,
-        question: "What must a visitor be able to do?",
-        suggestions: ["See open times", "Book a spot", "See the menu", "Get a confirmation"],
-        placeholder: "Example: see open times and book a table",
-      },
-      {
-        id: STYLE_QUESTION_ID,
-        question: "How should the booking page look?",
-        suggestions: ["Clean and simple", "Warm colors", "Lots of photos", "Dark theme"],
-        placeholder: "Example: warm colors with photos of the restaurant",
-      },
-      {
-        id: NOT_INCLUDED_QUESTION_ID,
-        question: "What is not included, so the pass/fail list stays clear?",
-        suggestions: ["Real payments", "Email reminders", "User accounts", "Staff calendar sync"],
-        placeholder: "Example: no real payments and no email reminders",
-      },
+      makeQuestion(
+        FEATURE_QUESTION_ID,
+        "What must a visitor be able to do?",
+        "multi",
+        [
+          { title: "See open times", description: "Available slots are listed clearly" },
+          { title: "Book a spot", description: "Reserve a time or table" },
+          { title: "See the menu", description: "Browse offerings before booking" },
+          { title: "Get a confirmation", description: "See that the booking was recorded" },
+        ],
+        "Example: see open times and book a table"
+      ),
+      makeQuestion(
+        STYLE_QUESTION_ID,
+        "How should the booking page look?",
+        "single",
+        [
+          { title: "Clean and simple", description: "Easy scanning of times and actions" },
+          { title: "Warm colors", description: "Soft, inviting accent colors" },
+          { title: "Lots of photos", description: "Images of the place or event" },
+          { title: "Dark theme", description: "Dark background with light text" },
+        ],
+        "Example: warm colors with photos of the restaurant"
+      ),
+      makeQuestion(
+        NOT_INCLUDED_QUESTION_ID,
+        "What is not included, so the pass/fail list stays clear?",
+        "multi",
+        [
+          { title: "Real payments", description: "Booking can stay a demo flow" },
+          { title: "Email reminders", description: "No automated follow-up messages" },
+          { title: "User accounts", description: "No login or saved profiles" },
+          { title: "Staff calendar sync", description: "No live staff scheduling" },
+        ],
+        "Example: no real payments and no email reminders"
+      ),
     ];
   }
 
   return [
-    {
-      id: FEATURE_QUESTION_ID,
-      question: "What must a visitor be able to see or do?",
-      suggestions: ["See the main info", "Fill in a form", "Browse a list", "Open a contact page"],
-      placeholder: "Example: see the main info and send a contact form",
-    },
-    {
-      id: STYLE_QUESTION_ID,
-      question: "How should it look?",
-      suggestions: ["Clean and simple", "Bold colors", "Dark theme", "Lots of photos"],
-      placeholder: "Example: clean and simple with a dark theme",
-    },
-    {
-      id: NOT_INCLUDED_QUESTION_ID,
-      question: "What is not included, so the pass/fail list stays clear?",
-      suggestions: ["Real payments", "User login", "Live chat", "Admin tools"],
-      placeholder: "Example: real payments and user login are not included",
-    },
+    makeQuestion(
+      FEATURE_QUESTION_ID,
+      "What must a visitor be able to see or do?",
+      "multi",
+      [
+        { title: "See the main info", description: "The key content is on the first screen" },
+        { title: "Fill in a form", description: "A visitor can submit details" },
+        { title: "Browse a list", description: "Items or pages can be scanned quickly" },
+        { title: "Open a contact page", description: "There is a clear way to get in touch" },
+      ],
+      "Example: see the main info and send a contact form"
+    ),
+    makeQuestion(
+      STYLE_QUESTION_ID,
+      "How should it look?",
+      "single",
+      [
+        { title: "Clean and simple", description: "Plenty of space and easy-to-read type" },
+        { title: "Bold colors", description: "High-contrast accents and strong headings" },
+        { title: "Dark theme", description: "Dark background with light text" },
+        { title: "Lots of photos", description: "Large images lead the layout" },
+      ],
+      "Example: clean and simple with a dark theme"
+    ),
+    makeQuestion(
+      NOT_INCLUDED_QUESTION_ID,
+      "What is not included, so the pass/fail list stays clear?",
+      "multi",
+      [
+        { title: "Real payments", description: "No live checkout or card capture" },
+        { title: "User login", description: "No accounts or saved profiles" },
+        { title: "Live chat", description: "No real-time messaging widget" },
+        { title: "Admin tools", description: "No back-office management screens" },
+      ],
+      "Example: real payments and user login are not included"
+    ),
   ];
 }
 
@@ -265,11 +381,70 @@ export function analyzePromptClarity(
   };
 }
 
-function splitAnswerParts(answer: string): string[] {
+export function splitClarifyAnswer(answer: string): string[] {
   return answer
     .split(",")
     .map((part) => part.trim())
     .filter(Boolean);
+}
+
+export function composeClarifyAnswer(selected: string[], custom: string): string {
+  const parts = selected.map((part) => part.trim()).filter(Boolean);
+  const extra = custom.trim();
+  if (extra) parts.push(extra);
+  return parts.join(", ");
+}
+
+export function parseClarifyAnswer(
+  answer: string,
+  suggestions: string[]
+): { selected: string[]; custom: string } {
+  const suggestionLookup = new Map(suggestions.map((item) => [item.toLowerCase(), item]));
+  const selected: string[] = [];
+  const customParts: string[] = [];
+
+  for (const part of splitClarifyAnswer(answer)) {
+    const match = suggestionLookup.get(part.toLowerCase());
+    if (match) {
+      if (!selected.some((item) => item.toLowerCase() === match.toLowerCase())) {
+        selected.push(match);
+      }
+    } else {
+      customParts.push(part);
+    }
+  }
+
+  return { selected, custom: customParts.join(", ") };
+}
+
+export function toggleClarifyOption(
+  answer: string,
+  optionTitle: string,
+  suggestions: string[],
+  selectMode: ClarifySelectMode
+): string {
+  const { selected, custom } = parseClarifyAnswer(answer, suggestions);
+  const alreadySelected = selected.some((item) => item.toLowerCase() === optionTitle.toLowerCase());
+
+  if (selectMode === "single") {
+    return composeClarifyAnswer(alreadySelected ? [] : [optionTitle], custom);
+  }
+
+  const nextSelected = alreadySelected
+    ? selected.filter((item) => item.toLowerCase() !== optionTitle.toLowerCase())
+    : [...selected, optionTitle];
+  return composeClarifyAnswer(nextSelected, custom);
+}
+
+export function setClarifyCustomAnswer(
+  answer: string,
+  suggestions: string[],
+  custom: string,
+  selectMode: ClarifySelectMode
+): string {
+  const { selected } = parseClarifyAnswer(answer, suggestions);
+  const nextSelected = selectMode === "single" ? selected.slice(0, 1) : selected;
+  return composeClarifyAnswer(nextSelected, custom);
 }
 
 function alreadyHasLine(existing: string[], candidate: string): boolean {
@@ -289,7 +464,7 @@ function appendUniqueLines(existingText: string, newLines: string[]): string {
 }
 
 function featureCriteriaLines(topic: PromptTopic, answer: string): string[] {
-  return splitAnswerParts(answer).map((part) => {
+  return splitClarifyAnswer(answer).map((part) => {
     const text = part.replace(/^[.]+|[.]+$/g, "");
     if (topic === "store") return `A shopper can ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
     if (topic === "dashboard") return `The dashboard lets someone ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
