@@ -1,6 +1,7 @@
 import http from "http";
 import { AddressInfo } from "net";
 import { createApp } from "../src/app";
+import { resetAgentRegisterRateLimitForTests } from "../src/middleware/agentRegisterRateLimit";
 import { resetPlanRateLimitForTests } from "../src/middleware/planRateLimit";
 import { setChainVerifierForTests, type ChainVerifier } from "../src/services/chain";
 import { setLlmClientForTests, type LlmClient } from "../src/services/llm";
@@ -44,6 +45,7 @@ export function installMocks(options?: {
   reputationStore.resetForTests();
   resetDeveloperAgentsForTests();
   resetPlanRateLimitForTests();
+  resetAgentRegisterRateLimitForTests();
   setLlmClientForTests(options?.llm || createDispatchingLlm(mockPlan));
   setPinataClientForTests(
     options?.pinata || {

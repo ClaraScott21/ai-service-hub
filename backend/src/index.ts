@@ -1,6 +1,7 @@
+import { restoreDeveloperAgentsFromDatabase } from "./agents/registry";
 import { createApp } from "./app";
 import { getPort } from "./config";
-import { loadDatabaseSnapshot, restoreGeneratedFiles } from "./persist";
+import { flushPersistence, loadDatabaseSnapshot, restoreGeneratedFiles } from "./persist";
 import { taskStore } from "./store/memory";
 import { reputationStore } from "./store/reputation";
 
@@ -13,6 +14,8 @@ async function main() {
     taskStore.replaceAll(snapshot.tasks, snapshot.messages);
     reputationStore.replaceAll(snapshot.scores);
     restoreGeneratedFiles(snapshot.files);
+    restoreDeveloperAgentsFromDatabase(snapshot.developerAgents);
+    await flushPersistence();
   }
   const app = createApp();
   app.listen(port, host, () => {

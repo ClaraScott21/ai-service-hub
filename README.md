@@ -74,7 +74,8 @@ Defined in `/shared/types.ts`. Backend base URL: `http://localhost:3001`.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | Liveness |
-| GET | `/api/agents` | Four pre-registered agents |
+| GET | `/api/agents` | Built-in agents plus registered developer agents |
+| POST | `/api/agents` | Register a developer agent webhook |
 | POST | `/api/tasks/plan` | Orchestrator plan and quote |
 | POST | `/api/tasks/:id/confirm-funded` | Verify createTask receipt |
 | GET | `/api/tasks/:id` | Task record |
@@ -128,8 +129,8 @@ MetaMask must be on Arbitrum Sepolia (chain 421614). The client needs testnet US
 ## Current status
 
 - `/contracts`: `AgentTrustEscrow` implemented. Local Hardhat tests cover happy path, all three ruling outcomes, and the security checks.
-- `/frontend`: runnable Vite starter with wagmi on Arbitrum Sepolia and four view shells. Task funding, live run, preview, and dispute UX are still Member 2 work.
-- `/backend`: runnable Express starter. `GET /api/health` and `GET /api/agents` work. Plan / fund / approve / dispute / ruling routes return `501` until Member 3 implements them. They do not return fake chain results.
+- `/frontend`: client marketplace and developer portal. Task funding, live run, preview, dispute, and developer-agent registration talk to the live backend and Arbitrum Sepolia.
+- `/backend`: health, agent listing, developer-agent registration, planning, preview, and the agent pipeline are implemented. Confirm-funded / approve / dispute / ruling verify Arbitrum Sepolia receipts and do not return fake chain results. Registered developer agents persist to Postgres when `DATABASE_URL` is set, with a JSON fallback for local development.
 - Testnet deploy of the escrow is live on Arbitrum Sepolia at `0x605A718490B1Bb113d78f58576B7E965e9999c89` ([Arbiscan](https://sepolia.arbiscan.io/address/0x605A718490B1Bb113d78f58576B7E965e9999c89)). Deployed ABI and address are in `/shared/abi/AgentTrustEscrow.json`.
 
 ## Honesty Gate (ETHChiangmai '26)

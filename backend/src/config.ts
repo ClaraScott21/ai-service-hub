@@ -116,3 +116,18 @@ export function getExternalAgentTimeoutMs(): number {
   const parsed = Number(process.env.EXTERNAL_AGENT_TIMEOUT_MS);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 15_000;
 }
+
+export function getAgentRegisterRateLimitMax(): number {
+  const parsed = Number(process.env.AGENT_REGISTER_RATE_LIMIT_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 10;
+}
+
+export function getAgentRegisterRateLimitWindowMs(): number {
+  const parsed = Number(process.env.AGENT_REGISTER_RATE_LIMIT_WINDOW_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 60_000;
+}
+
+export function getMaxDeveloperAgents(): number {
+  const parsed = Number(process.env.MAX_DEVELOPER_AGENTS);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 50;
+}

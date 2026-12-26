@@ -1,8 +1,13 @@
 import fs from "fs";
 import path from "path";
-import type { AgentMessage, TaskRecord } from "../../shared/types";
+import type { AgentMessage, AgentProfile, TaskRecord } from "../../shared/types";
 import { GENERATED_ROOT } from "./config";
 import { isDatabaseEnabled, sql } from "./db";
+
+export interface PersistedDeveloperAgent {
+  profile: Omit<AgentProfile, "reputation" | "status">;
+  endpointUrl: string;
+}
 
 let pending: Promise<void> = Promise.resolve();
 
@@ -48,6 +53,25 @@ export function persistReputationSnapshot(scores: Record<string, number>): void 
   });
 }
 
+export function persistDeveloperAgentsSnapshot(agents: PersistedDeveloperAgent[]): void {
+  enqueue(async () => {
+    const ids = agents.map((agent) => agent.profile.id);
+    if (ids.length === 0) {
+      await sql("delete from developer_agents");
+      return;
+    }
+    for (const agent of agents) {
+      await sql(
+        `insert into developer_agents (id, record, updated_at)
+         values ($1, $2::jsonb, now())
+         on conflict (id) do update set record = excluded.record, updated_at = now()`,
+        [agent.profile.id, JSON.stringify(agent)],
+      );
+    }
+    await sql("delete from developer_agents where not (id = any($1::text[]))", [ids]);
+  });
+}
+
 export function persistDeliverableFile(taskId: string, relativePath: string, contents: string | Buffer): void {
   enqueue(async () => {
     const buffer = Buffer.isBuffer(contents) ? contents : Buffer.from(contents);
@@ -69,6 +93,7 @@ export interface DatabaseSnapshot {
   messages: Record<string, AgentMessage[]>;
   scores: Record<string, number>;
   files: Array<{ taskId: string; path: string; content: Buffer }>;
+  developerAgents: PersistedDeveloperAgent[];
 }
 
 export async function loadDatabaseSnapshot(): Promise<DatabaseSnapshot | null> {
@@ -82,6 +107,9 @@ export async function loadDatabaseSnapshot(): Promise<DatabaseSnapshot | null> {
   const files = await sql<{ task_id: string; path: string; content: Buffer | Uint8Array }>(
     "select task_id, path, content from deliverable_files",
   );
+  const developerAgents = await sql<{ record: PersistedDeveloperAgent }>(
+    "select record from developer_agents",
+  );
 
   return {
     tasks: tasks.map((row) => row.record),
@@ -92,6 +120,9 @@ export async function loadDatabaseSnapshot(): Promise<DatabaseSnapshot | null> {
       path: row.path,
       content: Buffer.isBuffer(row.content) ? row.content : Buffer.from(row.content),
     })),
+    developerAgents: developerAgents
+      .map((row) => row.record)
+      .filter((record) => record?.profile?.id && typeof record.endpointUrl === "string"),
   };
 }
 
