@@ -21,7 +21,7 @@ import {
   seedTask,
   signAgentAuth,
   signedRegistrationBody,
-  startTestServer,
+  signedPlanBody, startTestServer,
 } from "./helpers";
 import { createDispatchingLlm } from "./mock-site-llm";
 import { setLlmClientForTests } from "../src/services/llm";
@@ -105,12 +105,12 @@ describe("developer portal agent jobs, edit, and delete", () => {
 
     const planned = await server.request("/api/tasks/plan", {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build a shoe store",
         budgetUsdc: "10000000",
         acceptanceCriteria: "Working cart and checkout.",
-      }),
+      })),
     });
     assert.equal(planned.status, 201);
     const fundedTaskId = planned.body.task.id as string;

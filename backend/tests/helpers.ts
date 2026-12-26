@@ -18,6 +18,7 @@ import {
   type TaskRecord,
   type AgentAuthAction,
   buildAgentAuthMessage,
+  buildClientPlanMessage,
 } from "../../shared/types";
 import { privateKeyToAccount } from "viem/accounts";
 import { createDispatchingLlm } from "./mock-site-llm";
@@ -46,7 +47,19 @@ export async function signedRegistrationBody(
   return { ...fields, walletAddress, ...auth };
 }
 
-export const CLIENT = "0xefef200D2b22968fa219B21Ae032713F4799eBD5";
+export const TEST_CLIENT_KEY =
+  "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d" as const;
+export const testClient = privateKeyToAccount(TEST_CLIENT_KEY);
+export const CLIENT = testClient.address;
+
+export async function signedPlanBody(fields: Record<string, unknown>) {
+  const clientWallet = typeof fields.clientWallet === "string" ? fields.clientWallet : CLIENT;
+  const timestamp = Date.now();
+  const signature = await testClient.signMessage({
+    message: buildClientPlanMessage(clientWallet, timestamp),
+  });
+  return { ...fields, clientWallet, signature, timestamp };
+}
 export const AGENT = "0x6c6e5D82892b46382D24bca272da895Acd59dd76";
 export const ESCROW = "0x1111111111111111111111111111111111111111";
 export const TX = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Hex;

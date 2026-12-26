@@ -3,7 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { hashAcceptanceCriteria } from "../src/hash";
 import { ORCHESTRATOR_SYSTEM_PROMPT } from "../src/orchestrator";
 import { setLlmClientForTests } from "../src/services/llm";
-import { CLIENT, installMocks, mockPlan, startTestServer } from "./helpers";
+import { CLIENT, installMocks, mockPlan, signedPlanBody, startTestServer } from "./helpers";
 
 describe("POST /api/tasks/plan", () => {
   let server: Awaited<ReturnType<typeof startTestServer>>;
@@ -44,12 +44,12 @@ describe("POST /api/tasks/plan", () => {
   it("creates a quoted plan with keccak256 acceptanceCriteriaHash", async () => {
     const result = await server.request("/api/tasks/plan", {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build me an online shoe store with product listings, a shopping cart, and checkout.",
         budgetUsdc: "10000000",
         acceptanceCriteria: "Working cart and checkout.",
-      }),
+      }))
     });
 
     assert.equal(result.status, 201);
@@ -93,12 +93,12 @@ describe("POST /api/tasks/plan", () => {
     const clientCriteria = "Working cart and checkout.";
     const result = await server.request("/api/tasks/plan", {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build a shoe store",
         budgetUsdc: "10000000",
         acceptanceCriteria: clientCriteria,
-      }),
+      }))
     });
 
     installMocks();
@@ -126,12 +126,12 @@ describe("POST /api/tasks/plan", () => {
   it("rejects a quote above budget", async () => {
     const result = await server.request("/api/tasks/plan", {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build a shoe store",
         budgetUsdc: "1000000",
         acceptanceCriteria: "Working cart.",
-      }),
+      }))
     });
     assert.equal(result.status, 400);
     assert.equal(result.body.code, "BUDGET_TOO_LOW");
@@ -150,12 +150,12 @@ describe("POST /api/tasks/plan", () => {
 
     const result = await server.request("/api/tasks/plan", {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build a shoe store",
         budgetUsdc: "10000000",
         acceptanceCriteria: "Working cart.",
-      }),
+      }))
     });
 
     if (previousClaude) process.env.CLAUDE_API_KEY = previousClaude;

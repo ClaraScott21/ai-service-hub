@@ -346,6 +346,19 @@ export interface PlanTaskRequest {
   description: string;
   budgetUsdc: string;
   acceptanceCriteria: string;
+  /** EVM personal_sign hex signature of `buildClientPlanMessage(clientWallet, timestamp)`. */
+  signature: Hex;
+  /** Unix milliseconds included in the signed message. */
+  timestamp: number;
+}
+
+export function buildClientPlanMessage(clientWallet: string, timestamp: number): string {
+  return [
+    "AgentTrust client task authorization",
+    "Action: plan",
+    `Wallet: ${clientWallet}`,
+    `Timestamp: ${timestamp}`,
+  ].join("\n");
 }
 
 export interface PlanTaskResponse {

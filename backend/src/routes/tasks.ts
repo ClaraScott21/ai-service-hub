@@ -14,6 +14,7 @@ import { runAgentPipeline } from "../agents/pipeline";
 import { asyncHandler, HttpError } from "../errors";
 import { confirmFundedRateLimit, planRateLimit } from "../middleware/planRateLimit";
 import { parsePlanRequest, planTask } from "../orchestrator";
+import { verifyClientPlanSignature } from "../services/clientAuth";
 import { chainVerifier } from "../services/chain";
 import { pinataClient } from "../services/pinata";
 import { flushPersistence } from "../persist";
@@ -54,6 +55,12 @@ tasksRouter.post(
   planRateLimit,
   asyncHandler(async (req, res) => {
     const request = parsePlanRequest(req.body);
+    const body = req.body as Record<string, unknown>;
+    await verifyClientPlanSignature({
+      clientWallet: request.clientWallet,
+      signature: body.signature,
+      timestamp: body.timestamp,
+    });
     const task = await planTask(request);
     const accessToken = issueTaskAccessToken(task.id);
     await flushPersistence();

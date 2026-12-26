@@ -1,6 +1,8 @@
 import { FormEvent, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { PlanTaskRequest } from "@shared/types";
+import { useConfig } from "wagmi";
+import { signMessage } from "wagmi/actions";
+import { buildClientPlanMessage, type PlanTaskRequest } from "@shared/types";
 import { api, ApiRequestError } from "../../api/client";
 import { AgentCard } from "../components/AgentCard";
 import { ClarifyQuestionsPanel } from "../components/ClarifyQuestionsPanel";
@@ -37,6 +39,7 @@ function promptKey(description: string, criteria: string): string {
 export function MarketplaceCreateTask() {
   const queryClient = useQueryClient();
   const wallet = useWallet();
+  const config = useConfig();
   const { taskId, setTaskId } = useCurrentTask();
   const agents = useAgents();
   const isPaying = useIsPaying();
@@ -64,7 +67,14 @@ export function MarketplaceCreateTask() {
   const [clarityNote, setClarityNote] = useState<string | null>(null);
 
   const plan = useMutation({
-    mutationFn: (request: PlanTaskRequest) => api.planTask(request),
+    mutationFn: async (request: Omit<PlanTaskRequest, "signature" | "timestamp">) => {
+      const timestamp = Date.now();
+      const signature = await signMessage(config, {
+        account: request.clientWallet,
+        message: buildClientPlanMessage(request.clientWallet, timestamp),
+      });
+      return api.planTask({ ...request, signature, timestamp });
+    },
     onSuccess: ({ task }) => {
       queryClient.setQueryData(taskQueryKey(task.id), task);
       setTaskId(task.id);
@@ -330,7 +340,11 @@ export function MarketplaceCreateTask() {
               className="rounded-xl bg-cyan-400 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-300"
               type="submit"
             >
-              {isCheckingClarity ? "Checking prompt clarity..." : plan.isPending ? "Planning…" : "Plan task"}
+              {isCheckingClarity
+                ? "Checking prompt clarity..."
+                : plan.isPending
+                  ? "Check your wallet…"
+                  : "Sign and plan task"}
             </button>
             <button
               type="button"

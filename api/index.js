@@ -77,6 +77,14 @@ function buildAgentAuthMessage(action, agentId, timestamp) {
     `Timestamp: ${timestamp}`
   ].join("\n");
 }
+function buildClientPlanMessage(clientWallet, timestamp) {
+  return [
+    "AgentTrust client task authorization",
+    "Action: plan",
+    `Wallet: ${clientWallet}`,
+    `Timestamp: ${timestamp}`
+  ].join("\n");
+}
 var PRE_REGISTERED_AGENT_IDS = [
   "frontend_agent",
   "design_agent",
@@ -2265,6 +2273,53 @@ function renderDeliverablePreviewHtml(task) {
 `;
 }
 
+// backend/src/taskAccess.ts
+var import_crypto2 = require("crypto");
+var tokenHashes = /* @__PURE__ */ new Map();
+function hashToken(token) {
+  return (0, import_crypto2.createHash)("sha256").update(token).digest("hex");
+}
+function hashesEqual(left, right) {
+  const a = Buffer.from(left, "hex");
+  const b = Buffer.from(right, "hex");
+  return a.length === b.length && (0, import_crypto2.timingSafeEqual)(a, b);
+}
+function issueTaskAccessToken(taskId) {
+  const token = (0, import_crypto2.randomBytes)(32).toString("hex");
+  tokenHashes.set(taskId, hashToken(token));
+  persistTaskAccessSnapshot(Object.fromEntries(tokenHashes.entries()));
+  return token;
+}
+function replaceTaskAccessHashes(next) {
+  tokenHashes.clear();
+  for (const [taskId, hash] of Object.entries(next)) {
+    tokenHashes.set(taskId, hash);
+  }
+}
+function readTaskAccessToken(req) {
+  const header = req.header("x-task-access-token")?.trim();
+  if (header) return header;
+  const auth = req.header("authorization")?.trim() || "";
+  if (auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  return "";
+}
+function taskAccessTokenMatches(taskId, token) {
+  const expected = tokenHashes.get(taskId);
+  if (!token || !expected) return false;
+  return hashesEqual(hashToken(token), expected);
+}
+function requireTaskAccess(req, taskId) {
+  const token = readTaskAccessToken(req);
+  if (!taskAccessTokenMatches(taskId, token)) {
+    throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
+  }
+}
+function requirePreviewAccess(taskId, token) {
+  if (!/^[a-f0-9]{64}$/.test(token) || !taskAccessTokenMatches(taskId, token)) {
+    throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
+  }
+}
+
 // backend/src/routes/preview.ts
 var previewRouter = (0, import_express4.Router)();
 function isRootPreviewRequest(relativePath) {
@@ -2278,12 +2333,14 @@ function setPreviewHeaders(res, contentType) {
   res.setHeader("Content-Type", contentType);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Content-Security-Policy", PREVIEW_CSP);
 }
-async function servePreview(taskIdParam, relativePath, res) {
+async function servePreview(taskIdParam, token, relativePath, res) {
   try {
     const taskId = requireTaskId(taskIdParam);
+    requirePreviewAccess(taskId, token);
     const task = taskStore.get(taskId);
     if (!task) {
       throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
@@ -2325,15 +2382,24 @@ async function servePreview(taskIdParam, relativePath, res) {
     sendError(res, error);
   }
 }
-previewRouter.get("/preview/:taskId", (req, res) => {
-  void servePreview(req.params.taskId, "index.html", res);
+previewRouter.get("/preview/:taskId/:token", (req, res) => {
+  void servePreview(req.params.taskId, req.params.token, "index.html", res);
 });
-previewRouter.get("/preview/:taskId/", (req, res) => {
-  void servePreview(req.params.taskId, "index.html", res);
+previewRouter.get("/preview/:taskId/:token/", (req, res) => {
+  void servePreview(req.params.taskId, req.params.token, "index.html", res);
 });
-previewRouter.get("/preview/:taskId/*", (req, res) => {
+previewRouter.get("/preview/:taskId/:token/*", (req, res) => {
   const wildcard = req.params[0] || "";
-  void servePreview(req.params.taskId, wildcard, res);
+  void servePreview(req.params.taskId, req.params.token, wildcard, res);
+});
+previewRouter.get("/preview/:taskId", (_req, res) => {
+  sendError(res, new HttpError(404, "TASK_NOT_FOUND", "Task not found"));
+});
+previewRouter.get("/preview/:taskId/", (_req, res) => {
+  sendError(res, new HttpError(404, "TASK_NOT_FOUND", "Task not found"));
+});
+previewRouter.get("/preview/:taskId/*", (_req, res) => {
+  sendError(res, new HttpError(404, "TASK_NOT_FOUND", "Task not found"));
 });
 
 // backend/src/routes/tasks.ts
@@ -3181,7 +3247,7 @@ var import_path9 = __toESM(require("path"));
 var import_node_vm2 = __toESM(require("node:vm"));
 
 // backend/src/orchestrator/index.ts
-var import_crypto2 = require("crypto");
+var import_crypto3 = require("crypto");
 
 // backend/src/hash.ts
 var import_viem4 = require("viem");
@@ -3448,7 +3514,7 @@ async function planTask(request) {
     );
   }
   const now = (/* @__PURE__ */ new Date()).toISOString();
-  const taskId = `task_${(0, import_crypto2.randomUUID)()}`;
+  const taskId = `task_${(0, import_crypto3.randomUUID)()}`;
   const subtasks = normalized.subtasks.map((item, index) => {
     const agent = getAgentById(item.assignedAgent);
     return {
@@ -4289,6 +4355,39 @@ async function runAgentPipeline(taskId) {
   }
 }
 
+// backend/src/services/clientAuth.ts
+var import_viem5 = require("viem");
+var SIGNATURE_RE2 = /^0x[a-fA-F0-9]{130}$/;
+async function verifyClientPlanSignature(input) {
+  if (typeof input.signature !== "string" || !SIGNATURE_RE2.test(input.signature.trim())) {
+    throw new HttpError(401, "SIGNATURE_REQUIRED", "A wallet signature is required to plan a task");
+  }
+  const timestamp = typeof input.timestamp === "number" ? input.timestamp : typeof input.timestamp === "string" && input.timestamp.trim() ? Number(input.timestamp) : NaN;
+  if (!Number.isFinite(timestamp)) {
+    throw new HttpError(401, "SIGNATURE_REQUIRED", "A signed timestamp is required");
+  }
+  assertFreshAgentAuthTimestamp(timestamp);
+  const signature = input.signature.trim();
+  const message = buildClientPlanMessage(input.clientWallet, timestamp);
+  let recovered;
+  try {
+    recovered = await (0, import_viem5.recoverMessageAddress)({ message, signature });
+  } catch {
+    throw new HttpError(401, "INVALID_SIGNATURE", "Wallet signature could not be verified");
+  }
+  if (!addressesEqual(recovered, input.clientWallet)) {
+    throw new HttpError(403, "SIGNATURE_WALLET_MISMATCH", "Signature was not produced by the client wallet");
+  }
+  const valid = await (0, import_viem5.verifyMessage)({
+    address: input.clientWallet,
+    message,
+    signature
+  });
+  if (!valid) {
+    throw new HttpError(401, "INVALID_SIGNATURE", "Wallet signature could not be verified");
+  }
+}
+
 // backend/src/services/pinata.ts
 var overrideClient2 = null;
 var pinataClient = {
@@ -4328,44 +4427,6 @@ var pinataClient = {
     };
   }
 };
-
-// backend/src/taskAccess.ts
-var import_crypto3 = require("crypto");
-var tokenHashes = /* @__PURE__ */ new Map();
-function hashToken(token) {
-  return (0, import_crypto3.createHash)("sha256").update(token).digest("hex");
-}
-function hashesEqual(left, right) {
-  const a = Buffer.from(left, "hex");
-  const b = Buffer.from(right, "hex");
-  return a.length === b.length && (0, import_crypto3.timingSafeEqual)(a, b);
-}
-function issueTaskAccessToken(taskId) {
-  const token = (0, import_crypto3.randomBytes)(32).toString("hex");
-  tokenHashes.set(taskId, hashToken(token));
-  persistTaskAccessSnapshot(Object.fromEntries(tokenHashes.entries()));
-  return token;
-}
-function replaceTaskAccessHashes(next) {
-  tokenHashes.clear();
-  for (const [taskId, hash] of Object.entries(next)) {
-    tokenHashes.set(taskId, hash);
-  }
-}
-function readTaskAccessToken(req) {
-  const header = req.header("x-task-access-token")?.trim();
-  if (header) return header;
-  const auth = req.header("authorization")?.trim() || "";
-  if (auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
-  return "";
-}
-function requireTaskAccess(req, taskId) {
-  const token = readTaskAccessToken(req);
-  const expected = tokenHashes.get(taskId);
-  if (!token || !expected || !hashesEqual(hashToken(token), expected)) {
-    throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
-  }
-}
 
 // backend/src/services/sync.ts
 var RELEASE_REPUTATION = 5;
@@ -4430,6 +4491,12 @@ tasksRouter.post(
   planRateLimit,
   asyncHandler(async (req, res) => {
     const request = parsePlanRequest(req.body);
+    const body = req.body;
+    await verifyClientPlanSignature({
+      clientWallet: request.clientWallet,
+      signature: body.signature,
+      timestamp: body.timestamp
+    });
     const task = await planTask(request);
     const accessToken = issueTaskAccessToken(task.id);
     await flushPersistence();

@@ -214,7 +214,7 @@ export function mergeAcceptanceCriteria(clientCriteria: string, generated: unkno
   return `${client}\n\n${numbered}`;
 }
 
-export function parsePlanRequest(body: unknown): PlanTaskRequest {
+export function parsePlanRequest(body: unknown): Omit<PlanTaskRequest, "signature" | "timestamp"> {
   if (!body || typeof body !== "object") {
     throw new HttpError(400, "INVALID_REQUEST", "JSON body is required");
   }
@@ -227,7 +227,10 @@ export function parsePlanRequest(body: unknown): PlanTaskRequest {
   };
 }
 
-function normalizePlan(raw: unknown, request: PlanTaskRequest): {
+function normalizePlan(
+  raw: unknown,
+  request: Omit<PlanTaskRequest, "signature" | "timestamp">
+): {
   selectedAgents: string[];
   subtasks: Array<{ assignedAgent: string; description: string }>;
   acceptanceCriteria: string;
@@ -298,7 +301,9 @@ function normalizePlan(raw: unknown, request: PlanTaskRequest): {
   return { selectedAgents, subtasks, acceptanceCriteria };
 }
 
-export async function planTask(request: PlanTaskRequest): Promise<TaskRecord> {
+export async function planTask(
+  request: Omit<PlanTaskRequest, "signature" | "timestamp">
+): Promise<TaskRecord> {
   const catalog = listAgents().map((agent) => ({
     id: agent.id,
     name: agent.name,

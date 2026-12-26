@@ -13,7 +13,7 @@ import {
   installMocks,
   mockPlan,
   signedRegistrationBody,
-  startTestServer,
+  signedPlanBody, startTestServer,
   testDeveloper,
   waitForStatus,
 } from "./helpers";
@@ -238,12 +238,12 @@ describe("developer agent registration and webhooks", () => {
 
       const planned = await server.request("/api/tasks/plan", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(await signedPlanBody({
           clientWallet: CLIENT,
           description: "Build a shoe store",
           budgetUsdc: "10000000",
           acceptanceCriteria: "Working cart and checkout.",
-        }),
+        }))
       });
 
       assert.equal(planned.status, 201);
@@ -294,12 +294,12 @@ describe("developer agent registration and webhooks", () => {
 
       const planned = await server.request("/api/tasks/plan", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(await signedPlanBody({
           clientWallet: CLIENT,
           description: "Build a shoe store",
           budgetUsdc: "10000000",
           acceptanceCriteria: "Working cart and checkout.",
-        }),
+        }))
       });
       assert.equal(planned.status, 201);
       const taskId = planned.body.task.id as string;
@@ -375,12 +375,12 @@ describe("developer agent registration and webhooks", () => {
 
       const planned = await server.request("/api/tasks/plan", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(await signedPlanBody({
           clientWallet: CLIENT,
           description: "Build a shoe store",
           budgetUsdc: "10000000",
           acceptanceCriteria: "Working cart and checkout.",
-        }),
+        }))
       });
       const taskId = planned.body.task.id as string;
       await server.request(`/api/tasks/${taskId}/confirm-funded`, {
@@ -431,12 +431,12 @@ describe("developer agent registration and webhooks", () => {
 
       const planned = await server.request("/api/tasks/plan", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(await signedPlanBody({
           clientWallet: CLIENT,
           description: "Build a shoe store",
           budgetUsdc: "10000000",
           acceptanceCriteria: "Working cart and checkout.",
-        }),
+        }))
       });
       const taskId = planned.body.task.id as string;
       await server.request(`/api/tasks/${taskId}/confirm-funded`, {

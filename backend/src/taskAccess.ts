@@ -41,10 +41,21 @@ export function readTaskAccessToken(req: Request): string {
   return "";
 }
 
+export function taskAccessTokenMatches(taskId: string, token: string): boolean {
+  const expected = tokenHashes.get(taskId);
+  if (!token || !expected) return false;
+  return hashesEqual(hashToken(token), expected);
+}
+
 export function requireTaskAccess(req: Request, taskId: string): void {
   const token = readTaskAccessToken(req);
-  const expected = tokenHashes.get(taskId);
-  if (!token || !expected || !hashesEqual(hashToken(token), expected)) {
+  if (!taskAccessTokenMatches(taskId, token)) {
+    throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
+  }
+}
+
+export function requirePreviewAccess(taskId: string, token: string): void {
+  if (!/^[a-f0-9]{64}$/.test(token) || !taskAccessTokenMatches(taskId, token)) {
     throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
   }
 }
