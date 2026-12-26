@@ -80,6 +80,65 @@ export function assertNoExternalNetworkDeps(source: string, filename: string): v
   }
 }
 
+const REMOTE_FONT_HOST = /fonts\.(?:googleapis|gstatic|google)\.com/i;
+
+function stripRemoteCssImports(css: string): string {
+  return css
+    .replace(/@import\s+url\(\s*(['"]?)(?:https?:)?\/\/[^'")]+?\1\s*\)\s*;?/gi, "")
+    .replace(/@import\s+(['"])(?:https?:)?\/\/[^'"]+\1\s*;?/gi, "");
+}
+
+function stripRemoteCssUrls(css: string): string {
+  return css
+    .replace(/url\(\s*(['"]?)(?:https?:)?\/\/[^'")]+?\1\s*\)/gi, "none")
+    .replace(/url\(\s*(['"]?)\/\/cdn\.[^'")]+?\1\s*\)/gi, "none");
+}
+
+function stripExternalUrlsInCssComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, (comment) =>
+    comment.replace(/https?:\/\/[^\s*]+/gi, "").replace(/\/\/cdn\.[^\s*]+/gi, "")
+  );
+}
+
+/** Drop accidental remote font imports so a stray Google Fonts URL cannot fail a valid site. */
+export function sanitizeCss(css: string): string {
+  return stripExternalUrlsInCssComments(stripRemoteCssUrls(stripRemoteCssImports(css)));
+}
+
+function stripRemoteFontLinkTags(html: string): string {
+  return html.replace(/<link\b[^>]*>/gi, (tag) => (REMOTE_FONT_HOST.test(tag) ? "" : tag));
+}
+
+function sanitizeHtmlStyleBlocks(html: string): string {
+  return html.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, (block) => sanitizeCss(block));
+}
+
+/** Strip Google Fonts link tags and remote CSS imports from generated HTML. */
+export function sanitizeHtml(html: string): string {
+  return sanitizeHtmlStyleBlocks(stripRemoteCssImports(stripRemoteFontLinkTags(html)));
+}
+
+/**
+ * Normalize palette hex colors from LLM output.
+ * Accepts 3- or 6-digit hex, trims whitespace, and drops an 8-digit alpha suffix.
+ */
+export function normalizeHexColor(value: string): string | undefined {
+  let color = value.trim();
+  if (!color.startsWith("#") && /^[0-9a-f]{3,8}$/i.test(color)) {
+    color = `#${color}`;
+  }
+  if (/^#[0-9a-f]{3}$/i.test(color) || /^#[0-9a-f]{6}$/i.test(color)) {
+    return color;
+  }
+  if (/^#[0-9a-f]{4}$/i.test(color)) {
+    return color.slice(0, 4);
+  }
+  if (/^#[0-9a-f]{8}$/i.test(color)) {
+    return color.slice(0, 7);
+  }
+  return undefined;
+}
+
 export function readTaskText(taskId: string, relativePath: string): string {
   const filePath = resolveSafeTaskPath(taskId, relativePath);
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {

@@ -314,6 +314,17 @@ export function verifyGeneratedSiteOnDisk(taskId: string): VerificationReport {
   return report;
 }
 
+export function verificationFailureSummary(report: VerificationReport, websiteTask: boolean): string {
+  const failed = [
+    ...report.checks.filter((item) => !item.ok).map((item) => `${item.name}: ${item.detail}`),
+    ...report.criteria.filter((item) => !item.ok).map((item) => `${item.criterion}: ${item.detail}`),
+  ];
+  const headline = websiteTask
+    ? "Testing Agent found missing files, syntax errors, or acceptance-criteria failures."
+    : "Testing Agent found missing deliverable files, syntax errors, or acceptance-criteria failures.";
+  return failed.length > 0 ? `${headline} ${failed.join("; ")}` : headline;
+}
+
 export async function runTestingAgent(taskId: string): Promise<{
   deliverable: Deliverable;
   report: VerificationReport;
@@ -346,9 +357,7 @@ export async function runTestingAgent(taskId: string): Promise<{
       ? websiteTask
         ? "Testing Agent verified that the generated website files exist, parse cleanly, and match the acceptance criteria."
         : "Testing Agent verified that the delivered files exist, parse cleanly, and match the acceptance criteria."
-      : websiteTask
-        ? "Testing Agent found missing files, syntax errors, or acceptance-criteria failures."
-        : "Testing Agent found missing deliverable files, syntax errors, or acceptance-criteria failures.",
+      : verificationFailureSummary(report, websiteTask),
     verified: report.passed,
   };
 

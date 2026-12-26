@@ -13,7 +13,7 @@ import { taskStore } from "../store/memory";
 import { runExternalAgentWebhook, verifyExternalAgentWebhook } from "../services/externalAgent";
 import { runBackendAgent } from "./backend-agent";
 import { runFrontendAgent } from "./frontend";
-import { recordMessage } from "./messages";
+import { errorSummary, recordMessage } from "./messages";
 import { validateDeveloperDeliverableStructure } from "./non-website-verify";
 import {
   getAgentEndpointUrl,
@@ -22,7 +22,8 @@ import {
   markDeveloperWebhookVerified,
   setAgentBusy,
 } from "./registry";
-import { runTestingAgent } from "./testing";
+import { runTestingAgent, verificationFailureSummary } from "./testing";
+import { taskIncludesWebsiteAgents } from "./deliverable-files";
 
 function updateSubtask(
   task: TaskRecord,
@@ -202,6 +203,15 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
       task = taskStore.get(taskId)!;
 
       if (!report.passed) {
+        const summary = verificationFailureSummary(report, taskIncludesWebsiteAgents(selected));
+        recordMessage({
+          taskId,
+          fromAgent: "testing_agent",
+          toAgent: "orchestrator",
+          action: "pipeline_failed",
+          status: "failed",
+          summary,
+        });
         reputationStore.adjust(selected, -5);
         return taskStore.set({
           ...updateSubtask(task, "testing_agent", SubtaskStatus.Failed, deliverable),
@@ -317,7 +327,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
   } catch (error) {
     const current = taskStore.get(taskId);
     if (current) {
-      const summary = error instanceof Error ? error.message : String(error);
+      const summary = errorSummary(error);
       recordMessage({
         taskId,
         fromAgent: "orchestrator",
