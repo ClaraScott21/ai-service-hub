@@ -76,7 +76,7 @@ export function EvidenceForm({ taskId, sender }: { taskId: string; sender: Addre
       </label>
       <p className="text-xs text-amber-300">
         This sends your evidence to the Kleros evidence contract. It is public and cannot be deleted.
-        It may not show on the Kleros case page.
+        It can take a minute to show on the Kleros case page.
       </p>
       <button
         className="rounded bg-violet-400 px-4 py-2 text-sm font-medium text-slate-950 disabled:opacity-50"
