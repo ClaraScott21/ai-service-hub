@@ -1,4 +1,5 @@
 import { useBalances } from "../hooks/useBalances";
+import { useLogout } from "../hooks/useLogout";
 import { useWallet } from "../hooks/useWallet";
 import { formatEth, formatUsdc } from "../lib/format";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON, WARNING_BUTTON } from "./ui";
@@ -12,10 +13,11 @@ function balanceText(
   return balance.isError ? `${symbol} unavailable` : `${symbol} loading…`;
 }
 
-/** Connect, switch network, disconnect and balances. Used by both layouts. */
+/** Connect, switch network, log out and balances. Used by both layouts. */
 export function WalletControls() {
   const wallet = useWallet();
   const balances = useBalances();
+  const logOut = useLogout();
 
   return (
     <div className="flex w-full flex-col gap-2 sm:w-auto sm:items-end">
@@ -34,11 +36,8 @@ export function WalletControls() {
                 {wallet.isSwitching ? "Check your wallet…" : "Switch to Arbitrum Sepolia"}
               </button>
             ) : null}
-            <button
-              className={SECONDARY_BUTTON}
-              onClick={() => wallet.disconnect()}
-            >
-              Disconnect
+            <button className={SECONDARY_BUTTON} onClick={logOut}>
+              Log out
             </button>
           </>
         ) : (

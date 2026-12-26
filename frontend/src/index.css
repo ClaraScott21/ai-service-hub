@@ -39,7 +39,25 @@ body {
     stroke-dashoffset: -9;
   }
 }
+/* Typing cursor on the landing page. It has no width, so the text does not move. */
+.landing-caret {
+  display: inline-block;
+  width: 3px;
+  height: 0.95em;
+  margin-right: -3px;
+  vertical-align: -0.1em;
+  background: #22d3ee;
+  animation: landing-caret 1s steps(2, jump-none) infinite;
+}
+@keyframes landing-caret {
+  to {
+    opacity: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  .landing-caret {
+    display: none;
+  }
   .map-working,
   .map-flow {
     animation: none;
