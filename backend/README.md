@@ -82,7 +82,7 @@ Copy `.env.example` to `.env`. Required for a live demo:
 Optional:
 
 - `LLM_PROVIDER=claude`, `LLM_PROVIDER=grok`, or `LLM_PROVIDER=gemini`. If omitted, the backend auto-detects from the first configured key in that order.
-- `CLAUDE_MODEL`, `GROK_MODEL`, or `GEMINI_MODEL=gemini-2.5-flash`
+- `CLAUDE_MODEL`, `GROK_MODEL`, or `GEMINI_MODEL=gemini-3.5-flash-lite`
 - `AGENT_PRIVATE_KEY` — backend-only `submitWork` after Testing Agent verification. Never expose this to an LLM.
 
 ## AI assistant checklist

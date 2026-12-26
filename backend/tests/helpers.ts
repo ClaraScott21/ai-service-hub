@@ -26,7 +26,8 @@ export const mockPlan = {
     { assignedAgent: "design_agent", description: "Create logo and brand assets" },
     { assignedAgent: "testing_agent", description: "Verify files and checkout" },
   ],
-  acceptanceCriteria: "Store shows products, cart totals, and checkout.",
+  acceptanceCriteria:
+    "The storefront lists each product with its name and price, and checkout shows an order confirmation summary.",
 };
 
 export function installMocks(options?: {
