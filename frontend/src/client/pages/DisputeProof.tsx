@@ -7,6 +7,7 @@ import { EvidenceForm } from "../../components/EvidenceForm";
 import { ExplorerLink } from "../../components/ExplorerLink";
 import { useEscrowTask } from "../hooks/useEscrowTask";
 import { useWallet } from "../../hooks/useWallet";
+import { taskEvidence } from "../lib/taskEvidence";
 import { hasDispute, sameAddress } from "../../lib/escrowTask";
 import { evidenceHref } from "../../lib/evidence";
 import { formatUsdcPrice } from "../../lib/format";
@@ -96,7 +97,12 @@ function DisputeDetails({ task }: { task: TaskRecord }) {
         ) : null}
       </ul>
       {canSendEvidence && wallet.address ? (
-        <EvidenceForm key={wallet.address} taskId={onChain.id} sender={wallet.address} />
+        <EvidenceForm
+          key={wallet.address}
+          taskId={onChain.id}
+          sender={wallet.address}
+          getTaskEvidence={() => taskEvidence(task)}
+        />
       ) : null}
     </div>
   );

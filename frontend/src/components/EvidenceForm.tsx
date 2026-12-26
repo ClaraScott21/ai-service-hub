@@ -10,17 +10,30 @@ import { ExplorerLink } from "./ExplorerLink";
 const EMPTY: EvidenceInput = { name: "", description: "", fileURI: "" };
 const FIELD_CLASS = "mt-1 w-full rounded border border-slate-700 bg-slate-900 p-3";
 
-export function EvidenceForm({ taskId, sender }: { taskId: string; sender: Address }) {
+export function EvidenceForm({
+  taskId,
+  sender,
+  getTaskEvidence,
+}: {
+  taskId: string;
+  sender: Address;
+  /** Adds the "Fill from my task" button. An empty fileURI means there is no public link. */
+  getTaskEvidence?: () => Pick<EvidenceInput, "description" | "fileURI">;
+}) {
   const config = useConfig();
   const [evidence, setEvidence] = useState(EMPTY);
   const [problem, setProblem] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<Hex | null>(null);
+  const [filledLink, setFilledLink] = useState<string | null>(null);
 
   const submit = useMutation({
     networkMode: "always",
     mutationFn: (input: EvidenceInput) =>
       submitEvidence(config, sender, taskId, input, setTxHash),
-    onSuccess: () => setEvidence(EMPTY),
+    onSuccess: () => {
+      setEvidence(EMPTY);
+      setFilledLink(null);
+    },
   });
 
   function onSubmit(event: FormEvent) {
@@ -35,11 +48,56 @@ export function EvidenceForm({ taskId, sender }: { taskId: string; sender: Addre
 
   const change = (part: Partial<EvidenceInput>) => setEvidence((old) => ({ ...old, ...part }));
 
+  /** Only fills the form. It keeps text and a link that the user already typed. */
+  function fillFromTask() {
+    if (!getTaskEvidence) return;
+    const { description, fileURI } = getTaskEvidence();
+    setEvidence((old) => ({
+      ...old,
+      description: old.description.includes(description)
+        ? old.description
+        : [old.description.trim(), description].filter(Boolean).join("\n\n"),
+      fileURI: old.fileURI.trim() ? old.fileURI : fileURI,
+    }));
+    setFilledLink(fileURI);
+    setProblem(null);
+  }
+
   const errorText = problem ?? (submit.error ? paymentErrorText(submit.error) : null);
 
   return (
     <form onSubmit={onSubmit} className="space-y-3 border-t border-slate-800 pt-3" noValidate>
       <h4 className="font-medium">Send evidence</h4>
+      {getTaskEvidence ? (
+        <div className="space-y-2 text-sm">
+          <button
+            type="button"
+            className="rounded bg-slate-800 px-4 py-2 font-medium disabled:opacity-50"
+            disabled={submit.isPending}
+            onClick={fillFromTask}
+          >
+            Fill from my task
+          </button>
+          <p className="text-xs text-amber-300">
+            If you submit, the text and the link become public and cannot be deleted. The preview
+            link has your task's access token, so anyone can use it to open the work and read the
+            task details and agent messages. Check everything first.
+          </p>
+          {filledLink === "" ? (
+            <p className="text-slate-300" role="status">
+              There is no public link to the work. Upload a screenshot to Pinata and paste its
+              ipfs:// link below.
+            </p>
+          ) : null}
+          {filledLink && evidence.fileURI ? (
+            <p className="text-slate-300" role="status">
+              {evidence.fileURI === filledLink
+                ? "The preview link was added. Open it in a private window to check that it works."
+                : "Your own evidence link is used, not the preview link."}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       <label className="block text-sm">
         Title
         <input
@@ -53,7 +111,7 @@ export function EvidenceForm({ taskId, sender }: { taskId: string; sender: Addre
         Description
         <textarea
           className={FIELD_CLASS}
-          rows={3}
+          rows={getTaskEvidence ? 8 : 3}
           value={evidence.description}
           disabled={submit.isPending}
           onChange={(event) => change({ description: event.target.value })}

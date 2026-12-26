@@ -9,7 +9,8 @@ function previewDeliverableOf(task: TaskRecord) {
   return verified.find((item) => item.type === "website") ?? verified[0] ?? null;
 }
 
-function previewUrlOf(task: TaskRecord): URL | null {
+/** The preview link with its access token. Anyone who has this link can open the task. */
+export function previewUrlOf(task: TaskRecord): URL | null {
   const deliverable = previewDeliverableOf(task);
   const token = readTaskAccessToken(task.id);
   if (!deliverable?.previewUrl || !token) return null;

@@ -48,6 +48,18 @@ export function evidenceLinkProblem(link: string): string | null {
   }
 }
 
+/** True only for an https:// link on a normal public web address. IP addresses do not count. */
+export function isPublicHttpsUrl(url: URL): boolean {
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  const isIpAddress = host.startsWith("[") || /^[\d.]+$/.test(host);
+  return (
+    url.protocol === "https:" &&
+    host.includes(".") &&
+    !isIpAddress &&
+    !/\.(localhost|local|internal|lan|home|test)$/.test(host)
+  );
+}
+
 /** Returns a problem to show, or null when the evidence can be sent. */
 export function evidenceProblem({ name, description, fileURI }: EvidenceInput): string | null {
   if (!name.trim()) return "Enter a title.";
