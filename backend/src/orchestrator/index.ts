@@ -1,13 +1,17 @@
 import { randomUUID } from "crypto";
 import {
-  PRE_REGISTERED_AGENT_IDS,
   SubtaskStatus,
   TaskStatus,
   type PlanTaskRequest,
   type Subtask,
   type TaskRecord,
 } from "../../../shared/types";
-import { getAgentById, isPreRegisteredAgentId, quoteAgents } from "../agents/registry";
+import {
+  getAgentById,
+  listAgents,
+  listDeveloperAgents,
+  quoteAgents,
+} from "../agents/registry";
 import { HttpError } from "../errors";
 import { hashAcceptanceCriteria } from "../hash";
 import { llmClient } from "../services/llm";
@@ -59,6 +63,55 @@ Rules:
 - Good examples: "Cart updates item quantity and subtotal immediately when adding/removing a product"; "Submitting the checkout form displays an order confirmation summary".
 - Never use vague or subjective phrases such as "looks good", "user-friendly", "high quality", "responsive and modern", or "works well".
 - Do not invent agents, prices, or transaction hashes.`;
+
+export function getOrchestratorSystemPrompt(): string {
+  const extras = listDeveloperAgents();
+  if (extras.length === 0) return ORCHESTRATOR_SYSTEM_PROMPT;
+
+  const catalog = extras
+    .map((agent) => {
+      const profile = agent.profile;
+      return `- ${profile.id}: ${profile.name} (${profile.category}) — ${profile.description} Capabilities: ${profile.capabilities.join(", ")}. Price ${profile.priceUsdc} USDC base units.`;
+    })
+    .join("\n");
+
+  return `You are the AgentTrust Orchestrator.
+Decompose the client's task into specialist subtasks.
+You may assign work to these pre-registered agents:
+- frontend_agent: storefront UI, product listings, cart, checkout pages
+- design_agent: logo, brand, styling assets
+- backend_agent: catalog, cart, and checkout data/logic
+- testing_agent: verify files exist and cart/checkout actually work
+
+You may also assign work to these registered developer agents when their capabilities match the task:
+${catalog}
+
+Return JSON only with this shape:
+{
+  "summary": "short plan summary",
+  "selectedAgents": ["frontend_agent", "design_agent", "backend_agent", "testing_agent"],
+  "subtasks": [
+    { "assignedAgent": "backend_agent", "description": "..." }
+  ],
+  "acceptanceCriteria": "numbered additional acceptance criteria, or an empty string"
+}
+
+Rules:
+- selectedAgents and assignedAgent values must be ids from the catalog above.
+- For a shoe-store website, include frontend, design, backend, and testing unless a registered developer agent is a better match for that specialty.
+- design_agent may be subcontracted later by frontend_agent; still include design work in the plan.
+- Keep the client's original acceptance criteria intact. Do not rewrite, drop, paraphrase, or repeat them.
+- acceptanceCriteria must contain only the extra criteria you add, numbered. Use an empty string if the client's list is already complete.
+- Append at most ${MAX_AI_ACCEPTANCE_CRITERIA} additional acceptance criteria. Prefer 2 to ${MAX_AI_ACCEPTANCE_CRITERIA} crisp items, and only when they add a check the client did not already list.
+- Every additional criterion MUST be concrete, specific, and objectively verifiable as pass/fail by an automated check or a Kleros dispute juror. Specify observable behavior, elements, counts, or state transitions.
+- Good examples: "Cart updates item quantity and subtotal immediately when adding/removing a product"; "Submitting the checkout form displays an order confirmation summary".
+- Never use vague or subjective phrases such as "looks good", "user-friendly", "high quality", "responsive and modern", or "works well".
+- Do not invent agents, prices, or transaction hashes.`;
+}
+
+function isAssignableAgentId(id: string): boolean {
+  return Boolean(getAgentById(id));
+}
 
 const VAGUE_CRITERION_PATTERNS = [
   /\blooks good\b/i,
@@ -179,7 +232,7 @@ function normalizePlan(raw: unknown, request: PlanTaskRequest): {
     throw new HttpError(502, "LLM_INVALID_PLAN", "Orchestrator LLM returned an invalid plan");
   }
   const plan = raw as LlmPlan;
-  const llmAgents = unique(asStringArray(plan.selectedAgents).filter(isPreRegisteredAgentId));
+  const llmAgents = unique(asStringArray(plan.selectedAgents).filter(isAssignableAgentId));
   const rawSubtasks = Array.isArray(plan.subtasks) ? (plan.subtasks as LlmSubtask[]) : [];
 
   const subtasks = rawSubtasks
@@ -187,13 +240,13 @@ function normalizePlan(raw: unknown, request: PlanTaskRequest): {
       assignedAgent: typeof item.assignedAgent === "string" ? item.assignedAgent : "",
       description: typeof item.description === "string" ? item.description.trim() : "",
     }))
-    .filter((item) => isPreRegisteredAgentId(item.assignedAgent) && item.description.length > 0);
+    .filter((item) => isAssignableAgentId(item.assignedAgent) && item.description.length > 0);
 
   if (subtasks.length === 0) {
     throw new HttpError(
       502,
       "LLM_INVALID_PLAN",
-      "Orchestrator LLM did not return valid subtasks for the pre-registered agents"
+      "Orchestrator LLM did not return valid subtasks for the available agents"
     );
   }
 
@@ -228,12 +281,22 @@ function normalizePlan(raw: unknown, request: PlanTaskRequest): {
 }
 
 export async function planTask(request: PlanTaskRequest): Promise<TaskRecord> {
+  const catalog = listAgents().map((agent) => ({
+    id: agent.id,
+    name: agent.name,
+    category: agent.category,
+    capabilities: agent.capabilities,
+    priceUsdc: agent.priceUsdc,
+    reputation: agent.reputation,
+  }));
+
   const userPrompt = JSON.stringify(
     {
       description: request.description,
       budgetUsdc: request.budgetUsdc,
       clientAcceptanceCriteria: request.acceptanceCriteria,
-      agents: PRE_REGISTERED_AGENT_IDS,
+      agents: catalog.map((agent) => agent.id),
+      catalog,
       acceptanceCriteriaRules: {
         keepClientCriteriaIntact: true,
         additionalCriteriaOnly: true,
@@ -245,7 +308,7 @@ export async function planTask(request: PlanTaskRequest): Promise<TaskRecord> {
     2
   );
 
-  const raw = await llmClient.completeJson(ORCHESTRATOR_SYSTEM_PROMPT, userPrompt);
+  const raw = await llmClient.completeJson(getOrchestratorSystemPrompt(), userPrompt);
   const normalized = normalizePlan(raw, request);
   const quotedPriceUsdc = quoteAgents(normalized.selectedAgents);
 

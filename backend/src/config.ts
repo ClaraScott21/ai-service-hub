@@ -111,3 +111,8 @@ export function getPlanRateLimitWindowMs(): number {
   const parsed = Number(process.env.PLAN_RATE_LIMIT_WINDOW_MS);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 60_000;
 }
+
+export function getExternalAgentTimeoutMs(): number {
+  const parsed = Number(process.env.EXTERNAL_AGENT_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 15_000;
+}

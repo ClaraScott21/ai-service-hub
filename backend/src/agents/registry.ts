@@ -1,14 +1,31 @@
+import { randomBytes } from "crypto";
+import fs from "fs";
+import path from "path";
+import { isAddress } from "viem";
 import {
   AgentCategory,
   AgentProfile,
   AgentStatus,
   CHAIN_CONFIG,
   PRE_REGISTERED_AGENT_IDS,
+  type Address,
   type PreRegisteredAgentId,
 } from "../../../shared/types";
-import { reputationStore } from "../store/reputation";
+import { DATA_ROOT } from "../config";
+import { HttpError } from "../errors";
+import { assertSafeEndpointUrl } from "../services/externalAgent";
+import { DEVELOPER_STARTER_REPUTATION, reputationStore } from "../store/reputation";
+import { requireUsdcAmount } from "../validation";
 
 const agentWallet = CHAIN_CONFIG.demoWallets.agent;
+const DEVELOPER_AGENTS_FILE = path.join(DATA_ROOT, "developer-agents.json");
+
+const REGISTERABLE_CATEGORIES = new Set<string>([
+  AgentCategory.Frontend,
+  AgentCategory.Design,
+  AgentCategory.Backend,
+  AgentCategory.Testing,
+]);
 
 const BASE_AGENTS: Omit<AgentProfile, "reputation" | "status">[] = [
   {
@@ -49,22 +66,107 @@ const BASE_AGENTS: Omit<AgentProfile, "reputation" | "status">[] = [
   },
 ];
 
+export interface RegisteredDeveloperAgent {
+  profile: Omit<AgentProfile, "reputation" | "status">;
+  endpointUrl: string;
+}
+
+export type ListedAgent = AgentProfile & { endpointUrl?: string };
+
+export interface RegisterAgentRequest {
+  name: string;
+  description: string;
+  category: AgentCategory;
+  capabilities: string[];
+  priceUsdc: string;
+  walletAddress: Address;
+  endpointUrl: string;
+}
+
 const busy = new Set<string>();
+const developerAgents = new Map<string, RegisteredDeveloperAgent>();
+
+function persistDeveloperAgents(): void {
+  try {
+    fs.mkdirSync(DATA_ROOT, { recursive: true });
+    fs.writeFileSync(
+      DEVELOPER_AGENTS_FILE,
+      JSON.stringify([...developerAgents.values()], null, 2)
+    );
+  } catch {
+    // Keep the in-memory registry if the host filesystem cannot persist it.
+  }
+}
+
+function loadDeveloperAgents(): void {
+  try {
+    if (!fs.existsSync(DEVELOPER_AGENTS_FILE)) return;
+    const parsed = JSON.parse(fs.readFileSync(DEVELOPER_AGENTS_FILE, "utf8")) as unknown;
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const record = item as Partial<RegisteredDeveloperAgent>;
+      const profile = record.profile;
+      if (!profile || typeof profile.id !== "string") continue;
+      if (isPreRegisteredAgentId(profile.id)) continue;
+      if (typeof record.endpointUrl !== "string") continue;
+      developerAgents.set(profile.id, {
+        profile: {
+          id: profile.id,
+          name: profile.name,
+          description: profile.description,
+          category: profile.category,
+          capabilities: profile.capabilities,
+          priceUsdc: profile.priceUsdc,
+          walletAddress: profile.walletAddress,
+        },
+        endpointUrl: record.endpointUrl,
+      });
+    }
+  } catch {
+    // Keep an empty developer registry if persisted files are unreadable.
+  }
+}
+
+loadDeveloperAgents();
 
 export function isPreRegisteredAgentId(id: string): id is PreRegisteredAgentId {
   return (PRE_REGISTERED_AGENT_IDS as readonly string[]).includes(id);
 }
 
-export function getAgentById(id: string): AgentProfile | undefined {
-  return listAgents().find((agent) => agent.id === id);
-}
-
-export function listAgents(): AgentProfile[] {
-  return BASE_AGENTS.map((agent) => ({
+function toListedAgent(
+  agent: Omit<AgentProfile, "reputation" | "status">,
+  endpointUrl?: string
+): ListedAgent {
+  return {
     ...agent,
     reputation: reputationStore.get(agent.id),
     status: busy.has(agent.id) ? AgentStatus.Busy : AgentStatus.Idle,
-  }));
+    ...(endpointUrl ? { endpointUrl } : {}),
+  };
+}
+
+export function getAgentById(id: string): ListedAgent | undefined {
+  return listAgents().find((agent) => agent.id === id);
+}
+
+export function getDeveloperAgent(id: string): RegisteredDeveloperAgent | undefined {
+  return developerAgents.get(id);
+}
+
+export function getAgentEndpointUrl(id: string): string | undefined {
+  return developerAgents.get(id)?.endpointUrl;
+}
+
+export function listDeveloperAgents(): RegisteredDeveloperAgent[] {
+  return [...developerAgents.values()];
+}
+
+export function listAgents(): ListedAgent[] {
+  return [
+    ...BASE_AGENTS.map((agent) => toListedAgent(agent)),
+    ...[...developerAgents.values()].map((agent) => toListedAgent(agent.profile, agent.endpointUrl)),
+  ];
 }
 
 export function setAgentBusy(agentId: string, isBusy: boolean): void {
@@ -75,13 +177,119 @@ export function setAgentBusy(agentId: string, isBusy: boolean): void {
 export function quoteAgents(agentIds: string[]): string {
   let total = 0n;
   for (const id of agentIds) {
-    const agent = BASE_AGENTS.find((item) => item.id === id);
+    const agent = getAgentById(id);
     if (!agent) {
       throw new Error(`Unknown agent ${id}`);
     }
     total += BigInt(agent.priceUsdc);
   }
   return total.toString();
+}
+
+function requireBoundedString(value: unknown, field: string, min: number, max: number): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new HttpError(400, "INVALID_REQUEST", `${field} is required`);
+  }
+  const text = value.trim();
+  if (text.length < min || text.length > max) {
+    throw new HttpError(400, "INVALID_REQUEST", `${field} must be ${min}-${max} characters`);
+  }
+  return text;
+}
+
+function parseCapabilities(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new HttpError(400, "INVALID_REQUEST", "capabilities must be a non-empty string array");
+  }
+  if (value.length > 20) {
+    throw new HttpError(400, "INVALID_REQUEST", "capabilities must contain at most 20 items");
+  }
+  return value.map((item, index) => {
+    if (typeof item !== "string" || item.trim().length === 0) {
+      throw new HttpError(400, "INVALID_REQUEST", `capabilities[${index}] must be a non-empty string`);
+    }
+    return item.trim();
+  });
+}
+
+function parseCategory(value: unknown): AgentCategory {
+  if (typeof value !== "string" || !REGISTERABLE_CATEGORIES.has(value)) {
+    throw new HttpError(
+      400,
+      "INVALID_REQUEST",
+      "category must be frontend, design, backend, or testing"
+    );
+  }
+  return value as AgentCategory;
+}
+
+function parseWalletAddress(value: unknown): Address {
+  if (typeof value !== "string" || !isAddress(value, { strict: false })) {
+    throw new HttpError(400, "INVALID_ADDRESS", "walletAddress must be a 20-byte hex address");
+  }
+  return value as Address;
+}
+
+export async function parseRegisterAgentRequest(body: unknown): Promise<RegisterAgentRequest> {
+  if (!body || typeof body !== "object") {
+    throw new HttpError(400, "INVALID_REQUEST", "JSON body is required");
+  }
+  const input = body as Record<string, unknown>;
+  const parsed = {
+    name: requireBoundedString(input.name, "name", 2, 80),
+    description: requireBoundedString(input.description, "description", 5, 500),
+    category: parseCategory(input.category),
+    capabilities: parseCapabilities(input.capabilities),
+    priceUsdc: requireUsdcAmount(input.priceUsdc, "priceUsdc"),
+    walletAddress: parseWalletAddress(input.walletAddress),
+    endpointUrl: requireBoundedString(input.endpointUrl, "endpointUrl", 8, 2048),
+  };
+  await assertSafeEndpointUrl(parsed.endpointUrl);
+  return parsed;
+}
+
+function slugify(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 24);
+  return slug || "agent";
+}
+
+function allocateAgentId(name: string): string {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const id = `dev_${slugify(name)}_${randomBytes(3).toString("hex")}`;
+    if (!getAgentById(id)) return id;
+  }
+  throw new HttpError(500, "AGENT_ID_COLLISION", "Could not allocate a unique agent id");
+}
+
+export async function registerDeveloperAgent(body: unknown): Promise<ListedAgent> {
+  const request = await parseRegisterAgentRequest(body);
+  const id = allocateAgentId(request.name);
+  const record: RegisteredDeveloperAgent = {
+    profile: {
+      id,
+      name: request.name,
+      description: request.description,
+      category: request.category,
+      capabilities: request.capabilities,
+      priceUsdc: request.priceUsdc,
+      walletAddress: request.walletAddress,
+    },
+    endpointUrl: request.endpointUrl,
+  };
+  developerAgents.set(id, record);
+  reputationStore.set(id, DEVELOPER_STARTER_REPUTATION);
+  persistDeveloperAgents();
+  return toListedAgent(record.profile, record.endpointUrl);
+}
+
+export function resetDeveloperAgentsForTests(): void {
+  developerAgents.clear();
+  busy.clear();
+  persistDeveloperAgents();
 }
 
 /** @deprecated Use listAgents() so reputation stays live. */

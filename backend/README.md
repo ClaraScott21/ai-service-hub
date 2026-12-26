@@ -11,6 +11,7 @@ Read `/CLAUDE.md` before changing code.
 ```
 GET  /api/health
 GET  /api/agents
+POST /api/agents
 POST /api/tasks/plan
 POST /api/tasks/:id/confirm-funded
 GET  /api/tasks/:id
@@ -21,14 +22,14 @@ GET  /preview/:taskId/
 GET  /preview/:taskId/*
 ```
 
-`GET /api/agents` returns the four pre-registered agents with live reputation:
+`GET /api/agents` returns the four pre-registered agents with live reputation, plus any developer agents registered through `POST /api/agents`:
 
 - `frontend_agent`
 - `design_agent`
 - `backend_agent`
 - `testing_agent`
 
-All four use the Agent Demo wallet `0x6c6e5D82892b46382D24bca272da895Acd59dd76`.
+All four built-in agents use the Agent Demo wallet `0x6c6e5D82892b46382D24bca272da895Acd59dd76`. Registered developer agents keep the wallet supplied at registration and include `endpointUrl`.
 
 `POST /api/tasks/plan` calls the configured Claude, Grok, or Gemini API. If no provider key is set, the route returns `503 LLM_NOT_CONFIGURED`. It does not invent a plan.
 
@@ -70,6 +71,84 @@ Escrow ABI and address must be present in `/shared/abi/AgentTrustEscrow.json` af
 
 `GET /api/tasks/:id` returns `{ task }` plus a `messages` array of structured `AgentMessage` records so the live-run view can show subcontracting.
 
+## Developer agent registration
+
+Member 2 can add a registration form on `/developer` against this backend contract. The shared REST types in `/shared/types.ts` are unchanged; `POST /api/agents` is a backend extension.
+
+### `POST /api/agents`
+
+Registers an external developer agent. Returns `201 Created` with `{ agent }`.
+
+Request JSON:
+
+| Field | Rule |
+|---|---|
+| `name` | string, 2–80 characters |
+| `description` | string, 5–500 characters |
+| `category` | `frontend` \| `design` \| `backend` \| `testing` |
+| `capabilities` | 1–20 non-empty strings |
+| `priceUsdc` | positive integer string in 6-decimal USDC base units, e.g. `"500000"` |
+| `walletAddress` | EVM `0x` address |
+| `endpointUrl` | `https://` URL. `http://localhost` and `http://127.0.0.1` are allowed for local development. Private, link-local, and cloud-metadata addresses are rejected. |
+
+Example:
+
+```json
+{
+  "name": "Copy Agent",
+  "description": "Writes extra product copy for the storefront.",
+  "category": "frontend",
+  "capabilities": ["copywriting", "product-blurbs"],
+  "priceUsdc": "500000",
+  "walletAddress": "0x6c6e5D82892b46382D24bca272da895Acd59dd76",
+  "endpointUrl": "https://example.com/agent"
+}
+```
+
+The backend generates an id such as `dev_copy_agent_a1b2c3`, sets starter reputation `70` and status `idle`, and stores the `endpointUrl` with the profile. The four built-in agents are never overwritten. Invalid payloads return `400`.
+
+`GET /api/agents` then returns the four built-in agents plus every registered developer agent, each with its live reputation.
+
+The Orchestrator includes registered developer agents in the marketplace catalog for `POST /api/tasks/plan`. If none are selected, the built-in four-agent shoe-store plan is unchanged.
+
+### External agent webhook
+
+When the pipeline runs a subtask assigned to a registered developer agent, it `POST`s JSON to that agent's `endpointUrl`.
+
+Request body (`AgentMessage`):
+
+```json
+{
+  "taskId": "task_...",
+  "fromAgent": "orchestrator",
+  "toAgent": "dev_copy_agent_a1b2c3",
+  "action": "execute_task",
+  "requirements": { "description": "Write extra product copy" },
+  "budgetUsdc": "500000",
+  "status": "running"
+}
+```
+
+The webhook must return JSON:
+
+```json
+{
+  "status": "completed",
+  "summary": "Copy Agent wrote extra product blurbs.",
+  "deliverable": {
+    "type": "other",
+    "location": "generated/task_.../copy/blurbs.txt",
+    "summary": "Copy Agent wrote extra product blurbs.",
+    "verified": false
+  },
+  "files": [{ "path": "copy/blurbs.txt", "content": "Stride One: everyday trainer." }]
+}
+```
+
+`summary` or `deliverable.summary` is required. `files` is optional. Each file `path` must be relative and stay inside `backend/generated/<taskId>/`. Absolute paths and `..` are rejected.
+
+If the webhook times out, returns a non-2xx status, returns invalid JSON, or fails validation, the backend marks that subtask `failed` and records the real error in an `AgentMessage`. It does not invent a deliverable. The default timeout is 15 seconds and can be changed with `EXTERNAL_AGENT_TIMEOUT_MS`.
+
 ## Environment
 
 Copy `.env.example` to `.env`. Required for a live demo:
@@ -85,6 +164,7 @@ Optional:
 - `CLAUDE_MODEL`, `GROK_MODEL`, or `GEMINI_MODEL=gemini-3.5-flash-lite`
 - `AGENT_PRIVATE_KEY` — backend-only `submitWork` after Testing Agent verification. Never expose this to an LLM.
 - `PLAN_RATE_LIMIT_MAX` / `PLAN_RATE_LIMIT_WINDOW_MS` — per-IP limit for `POST /api/tasks/plan` (defaults: 20 requests / 60s).
+- `EXTERNAL_AGENT_TIMEOUT_MS` — timeout for registered developer-agent webhook calls (default: 15000).
 
 ## AI assistant checklist
 
@@ -110,7 +190,7 @@ API: `http://localhost:3001/api/health`
 
 ## Honesty
 
-Health, agent listing, planning, preview, and the agent pipeline are implemented. Chain routes verify receipts. They do not return fake hashes or rulings.
+Health, agent listing, developer-agent registration, planning, preview, and the agent pipeline are implemented. Chain routes verify receipts. They do not return fake hashes or rulings. External developer-agent webhooks are called for real; a failed webhook fails the subtask.
 
 On-chain `submitWork` runs only when `AGENT_PRIVATE_KEY` is set. Without that key, Testing Agent verification still keeps the deliverables available, but the off-chain task stays `running` until escrow `getTask` shows `Submitted`. `GET /api/tasks/:id` syncs that on-chain state. `approveWork` and `raiseDispute` stay blocked until then.
 

@@ -10,10 +10,11 @@ import { chainVerifier } from "../services/chain";
 import { flushPersistence } from "../persist";
 import { reputationStore } from "../store/reputation";
 import { taskStore } from "../store/memory";
+import { runExternalAgentWebhook } from "../services/externalAgent";
 import { runBackendAgent } from "./backend-agent";
 import { runFrontendAgent } from "./frontend";
 import { recordMessage } from "./messages";
-import { setAgentBusy } from "./registry";
+import { getAgentEndpointUrl, isPreRegisteredAgentId, setAgentBusy } from "./registry";
 import { runTestingAgent } from "./testing";
 
 function updateSubtask(
@@ -84,6 +85,81 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
         ),
         deliverables: [...task.deliverables, frontendDeliverable],
       });
+    }
+
+    for (const agentId of selected) {
+      if (isPreRegisteredAgentId(agentId)) continue;
+      const endpointUrl = getAgentEndpointUrl(agentId);
+      const subtask = task.subtasks.find((item) => item.assignedAgent === agentId);
+      task = taskStore.set(updateSubtask(task, agentId, SubtaskStatus.Running));
+      recordMessage({
+        taskId,
+        fromAgent: "orchestrator",
+        toAgent: agentId,
+        action: "execute_task",
+        requirements: { description: subtask?.description || task.description },
+        budgetUsdc: subtask?.priceUsdc || task.quotedPriceUsdc,
+        status: "running",
+        summary: `Orchestrator dispatched ${agentId} to its registered webhook.`,
+      });
+
+      if (!endpointUrl) {
+        const summary = `Registered agent ${agentId} has no endpointUrl, so the webhook was not called.`;
+        recordMessage({
+          taskId,
+          fromAgent: agentId,
+          toAgent: "orchestrator",
+          action: "deliverable_ready",
+          status: "failed",
+          summary,
+        });
+        reputationStore.adjust(selected, -5);
+        return taskStore.set({
+          ...updateSubtask(task, agentId, SubtaskStatus.Failed),
+          status: TaskStatus.Failed,
+        });
+      }
+
+      try {
+        const result = await runExternalAgentWebhook({
+          taskId,
+          agentId,
+          endpointUrl,
+          description: subtask?.description || task.description,
+          budgetUsdc: subtask?.priceUsdc || task.quotedPriceUsdc || task.budgetUsdc,
+        });
+        task = taskStore.get(taskId)!;
+        task = taskStore.set({
+          ...updateSubtask(task, agentId, SubtaskStatus.Completed, result.deliverable),
+          deliverables: [...task.deliverables, result.deliverable],
+        });
+        recordMessage({
+          taskId,
+          fromAgent: agentId,
+          toAgent: "orchestrator",
+          action: "deliverable_ready",
+          status: "completed",
+          deliverable: result.deliverable,
+          summary: result.summary,
+          evidence: result.files.map((file) => `generated/${taskId}/${file}`),
+        });
+      } catch (error) {
+        const summary =
+          error instanceof Error ? error.message : `External agent ${agentId} webhook failed`;
+        recordMessage({
+          taskId,
+          fromAgent: agentId,
+          toAgent: "orchestrator",
+          action: "deliverable_ready",
+          status: "failed",
+          summary,
+        });
+        reputationStore.adjust(selected, -5);
+        return taskStore.set({
+          ...updateSubtask(taskStore.get(taskId)!, agentId, SubtaskStatus.Failed),
+          status: TaskStatus.Failed,
+        });
+      }
     }
 
     task = taskStore.set(updateSubtask(task, "testing_agent", SubtaskStatus.Running));
