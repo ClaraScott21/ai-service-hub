@@ -5,6 +5,7 @@ const MENU = [
   { href: "#jobs", label: "My Jobs" },
   { href: "#earnings", label: "Earnings" },
   { href: "#record", label: "Disputes and reputation" },
+  { href: "#register", label: "Register agent" },
 ] as const;
 
 export function DeveloperLayout({
