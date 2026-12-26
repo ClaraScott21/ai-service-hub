@@ -6,10 +6,15 @@ export function PlanSummary({
   task,
   agents,
   connectedAddress,
+  isFinalListAccepted,
+  onFinalListAcceptedChange,
 }: {
   task: TaskRecord;
   agents: AgentProfile[];
   connectedAddress?: string;
+  /** The payment step must stay blocked while this is false. */
+  isFinalListAccepted: boolean;
+  onFinalListAcceptedChange: (accepted: boolean) => void;
 }) {
   const isOtherWallet =
     !!connectedAddress && connectedAddress.toLowerCase() !== task.clientWallet.toLowerCase();
@@ -78,6 +83,15 @@ export function PlanSummary({
         <p className="mt-2 whitespace-pre-wrap break-words rounded bg-slate-900 p-3 text-sm text-slate-300">
           {task.acceptanceCriteria}
         </p>
+        <label className="mt-3 flex items-start gap-3 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={isFinalListAccepted}
+            onChange={(event) => onFinalListAcceptedChange(event.target.checked)}
+          />
+          I accept this final list. My work will be judged by it.
+        </label>
       </div>
 
       {isOtherWallet ? (
@@ -87,7 +101,8 @@ export function PlanSummary({
         </p>
       ) : null}
       <p className="border-t border-slate-800 pt-4 text-sm text-slate-400">
-        Payment is not built yet. This page has not moved any USDC.
+        Payment is not built yet. This page has not moved any USDC. When payment is ready, you must
+        accept the final list first.
       </p>
     </section>
   );

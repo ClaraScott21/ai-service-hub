@@ -37,6 +37,13 @@ export function MarketplaceCreateTask() {
   const [budget, setBudget] = useState("");
   const [criteria, setCriteria] = useState("");
   const [isConfirmed, setIsConfirmed] = useState(false);
+  // Remembers which plan was accepted, so a new plan always starts unticked.
+  // The payment step must check isFinalListAccepted before any wallet request.
+  const [acceptedPlan, setAcceptedPlan] = useState<string | null>(null);
+  const currentPlan = currentTask.data
+    ? `${currentTask.data.id}:${currentTask.data.acceptanceCriteria}`
+    : null;
+  const isFinalListAccepted = currentPlan !== null && acceptedPlan === currentPlan;
   const [formError, setFormError] = useState<string | null>(null);
 
   const plan = useMutation({
@@ -175,6 +182,8 @@ export function MarketplaceCreateTask() {
           task={currentTask.data}
           agents={agents.data ?? []}
           connectedAddress={wallet.address}
+          isFinalListAccepted={isFinalListAccepted}
+          onFinalListAcceptedChange={(accepted) => setAcceptedPlan(accepted ? currentPlan : null)}
         />
       ) : null}
     </div>
