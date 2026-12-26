@@ -34,8 +34,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<{ body: T; 
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
-      headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
       ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
     });
   } catch {
     throw new ApiRequestError(
