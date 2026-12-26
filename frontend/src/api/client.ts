@@ -15,7 +15,7 @@ import type {
   RulingTaskResponse,
 } from "@shared/types";
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
 /** An error from the backend, with its code (for example "LLM_NOT_CONFIGURED"). */
 export class ApiRequestError extends Error {
