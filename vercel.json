@@ -4,6 +4,13 @@
   "rewrites": [
     { "source": "/api", "destination": "/api/index" },
     { "source": "/api/:path*", "destination": "/api/index" },
-    { "source": "/preview/:path*", "destination": "/api/index" }
-  ]
+    { "source": "/preview/:path*", "destination": "/api/index" },
+    { "source": "/developer", "destination": "/index.html" },
+    { "source": "/developer/", "destination": "/index.html" }
+  ],
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 180
+    }
+  }
 }

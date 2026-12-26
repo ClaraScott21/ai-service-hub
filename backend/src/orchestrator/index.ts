@@ -1,13 +1,18 @@
 import { randomUUID } from "crypto";
 import {
-  PRE_REGISTERED_AGENT_IDS,
   SubtaskStatus,
   TaskStatus,
   type PlanTaskRequest,
   type Subtask,
   type TaskRecord,
 } from "../../../shared/types";
-import { getAgentById, isPreRegisteredAgentId, quoteAgents } from "../agents/registry";
+import { taskIncludesWebsiteAgents } from "../agents/deliverable-files";
+import {
+  getAgentById,
+  listAgents,
+  listDeveloperAgents,
+  quoteAgents,
+} from "../agents/registry";
 import { HttpError } from "../errors";
 import { hashAcceptanceCriteria } from "../hash";
 import { llmClient } from "../services/llm";
@@ -33,10 +38,10 @@ export const MAX_AI_ACCEPTANCE_CRITERIA = 4;
 export const ORCHESTRATOR_SYSTEM_PROMPT = `You are the AgentTrust Orchestrator.
 Decompose the client's task into specialist subtasks.
 You may assign work only to these pre-registered agents:
-- frontend_agent: storefront UI, product listings, cart, checkout pages
-- design_agent: logo, brand, styling assets
-- backend_agent: catalog, cart, and checkout data/logic
-- testing_agent: verify files exist and cart/checkout actually work
+- frontend_agent: interactive website UI for the client's actual task
+- design_agent: custom logo, brand identity, and styling assets
+- backend_agent: domain-specific data and client-side state logic
+- testing_agent: verify generated website files exist, parse cleanly, and match the acceptance criteria. testing_agent is only for website tasks.
 
 Return JSON only with this shape:
 {
@@ -50,7 +55,8 @@ Return JSON only with this shape:
 
 Rules:
 - selectedAgents and assignedAgent values must be from the four ids above.
-- For a shoe-store website, include frontend, design, backend, and testing.
+- For a website task, include frontend, design, backend, and testing.
+- testing_agent is only for website tasks, when frontend_agent, design_agent, or backend_agent is assigned.
 - design_agent may be subcontracted later by frontend_agent; still include design work in the plan.
 - Keep the client's original acceptance criteria intact. Do not rewrite, drop, paraphrase, or repeat them.
 - acceptanceCriteria must contain only the extra criteria you add, numbered. Use an empty string if the client's list is already complete.
@@ -59,6 +65,57 @@ Rules:
 - Good examples: "Cart updates item quantity and subtotal immediately when adding/removing a product"; "Submitting the checkout form displays an order confirmation summary".
 - Never use vague or subjective phrases such as "looks good", "user-friendly", "high quality", "responsive and modern", or "works well".
 - Do not invent agents, prices, or transaction hashes.`;
+
+export function getOrchestratorSystemPrompt(): string {
+  const extras = listDeveloperAgents();
+  if (extras.length === 0) return ORCHESTRATOR_SYSTEM_PROMPT;
+
+  const catalog = extras
+    .map((agent) => {
+      const profile = agent.profile;
+      return `- ${profile.id}: ${profile.name} (${profile.category}) — ${profile.description} Capabilities: ${profile.capabilities.join(", ")}. Price ${profile.priceUsdc} USDC base units.`;
+    })
+    .join("\n");
+
+  return `You are the AgentTrust Orchestrator.
+Decompose the client's task into specialist subtasks.
+You may assign work to these pre-registered agents:
+- frontend_agent: interactive website UI for the client's actual task
+- design_agent: custom logo, brand identity, and styling assets
+- backend_agent: domain-specific data and client-side state logic
+- testing_agent: verify generated website files exist, parse cleanly, and match the acceptance criteria. testing_agent is only for website tasks.
+
+You may also assign work to these registered developer agents when their capabilities match the task:
+${catalog}
+
+Return JSON only with this shape:
+{
+  "summary": "short plan summary",
+  "selectedAgents": ["matching_agent_id"],
+  "subtasks": [
+    { "assignedAgent": "matching_agent_id", "description": "..." }
+  ],
+  "acceptanceCriteria": "numbered additional acceptance criteria, or an empty string"
+}
+
+Rules:
+- selectedAgents and assignedAgent values must be ids from the catalog above.
+- testing_agent is only for website tasks, when frontend_agent, design_agent, or backend_agent is assigned. Do not assign testing_agent to non-website tasks handled solely by external developer agents, including writing, marketing/SEO, research, data, or security tasks.
+- For a website task, include frontend, design, backend, and testing unless a registered developer agent is a better match for that specialty.
+- For a non-website task that matches a registered developer agent (for example writing, marketing/SEO, research, data, security, or other specialist work that does not ask for a website), assign only the matching developer agent(s). Do not add testing_agent, frontend_agent, design_agent, or backend_agent unless the client actually asked for a website, UI, branding assets, or site data/logic.
+- design_agent may be subcontracted later by frontend_agent; still include design work in the plan when the task is a website.
+- Keep the client's original acceptance criteria intact. Do not rewrite, drop, paraphrase, or repeat them.
+- acceptanceCriteria must contain only the extra criteria you add, numbered. Use an empty string if the client's list is already complete.
+- Append at most ${MAX_AI_ACCEPTANCE_CRITERIA} additional acceptance criteria. Prefer 2 to ${MAX_AI_ACCEPTANCE_CRITERIA} crisp items, and only when they add a check the client did not already list.
+- Every additional criterion MUST be concrete, specific, and objectively verifiable as pass/fail by an automated check or a Kleros dispute juror. Specify observable behavior, elements, counts, or state transitions.
+- Good examples: "Cart updates item quantity and subtotal immediately when adding/removing a product"; "Submitting the checkout form displays an order confirmation summary".
+- Never use vague or subjective phrases such as "looks good", "user-friendly", "high quality", "responsive and modern", or "works well".
+- Do not invent agents, prices, or transaction hashes.`;
+}
+
+function isAssignableAgentId(id: string): boolean {
+  return Boolean(getAgentById(id));
+}
 
 const VAGUE_CRITERION_PATTERNS = [
   /\blooks good\b/i,
@@ -179,34 +236,48 @@ function normalizePlan(raw: unknown, request: PlanTaskRequest): {
     throw new HttpError(502, "LLM_INVALID_PLAN", "Orchestrator LLM returned an invalid plan");
   }
   const plan = raw as LlmPlan;
-  const llmAgents = unique(asStringArray(plan.selectedAgents).filter(isPreRegisteredAgentId));
+  const llmAgents = unique(asStringArray(plan.selectedAgents).filter(isAssignableAgentId));
   const rawSubtasks = Array.isArray(plan.subtasks) ? (plan.subtasks as LlmSubtask[]) : [];
 
-  const subtasks = rawSubtasks
+  let subtasks = rawSubtasks
     .map((item) => ({
       assignedAgent: typeof item.assignedAgent === "string" ? item.assignedAgent : "",
       description: typeof item.description === "string" ? item.description.trim() : "",
     }))
-    .filter((item) => isPreRegisteredAgentId(item.assignedAgent) && item.description.length > 0);
+    .filter((item) => isAssignableAgentId(item.assignedAgent) && item.description.length > 0);
 
   if (subtasks.length === 0) {
     throw new HttpError(
       502,
       "LLM_INVALID_PLAN",
-      "Orchestrator LLM did not return valid subtasks for the pre-registered agents"
+      "Orchestrator LLM did not return valid subtasks for the available agents"
     );
   }
 
-  const selectedAgents = unique([
+  let selectedAgents = unique([
     ...llmAgents,
     ...subtasks.map((item) => item.assignedAgent),
   ]);
 
-  if (selectedAgents.includes("frontend_agent") && !selectedAgents.includes("design_agent")) {
-    selectedAgents.push("design_agent");
+  const websiteTask = taskIncludesWebsiteAgents(selectedAgents);
+  if (websiteTask) {
+    if (selectedAgents.includes("frontend_agent") && !selectedAgents.includes("design_agent")) {
+      selectedAgents.push("design_agent");
+    }
+    if (!selectedAgents.includes("testing_agent")) {
+      selectedAgents.push("testing_agent");
+    }
+  } else {
+    selectedAgents = selectedAgents.filter((id) => id !== "testing_agent");
+    subtasks = subtasks.filter((item) => item.assignedAgent !== "testing_agent");
   }
-  if (!selectedAgents.includes("testing_agent")) {
-    selectedAgents.push("testing_agent");
+
+  if (subtasks.length === 0) {
+    throw new HttpError(
+      502,
+      "LLM_INVALID_PLAN",
+      "Orchestrator LLM did not return valid subtasks for the available agents"
+    );
   }
 
   if (selectedAgents.length === 0) {
@@ -228,12 +299,22 @@ function normalizePlan(raw: unknown, request: PlanTaskRequest): {
 }
 
 export async function planTask(request: PlanTaskRequest): Promise<TaskRecord> {
+  const catalog = listAgents().map((agent) => ({
+    id: agent.id,
+    name: agent.name,
+    category: agent.category,
+    capabilities: agent.capabilities,
+    priceUsdc: agent.priceUsdc,
+    reputation: agent.reputation,
+  }));
+
   const userPrompt = JSON.stringify(
     {
       description: request.description,
       budgetUsdc: request.budgetUsdc,
       clientAcceptanceCriteria: request.acceptanceCriteria,
-      agents: PRE_REGISTERED_AGENT_IDS,
+      agents: catalog.map((agent) => agent.id),
+      catalog,
       acceptanceCriteriaRules: {
         keepClientCriteriaIntact: true,
         additionalCriteriaOnly: true,
@@ -245,7 +326,7 @@ export async function planTask(request: PlanTaskRequest): Promise<TaskRecord> {
     2
   );
 
-  const raw = await llmClient.completeJson(ORCHESTRATOR_SYSTEM_PROMPT, userPrompt);
+  const raw = await llmClient.completeJson(getOrchestratorSystemPrompt(), userPrompt);
   const normalized = normalizePlan(raw, request);
   const quotedPriceUsdc = quoteAgents(normalized.selectedAgents);
 

@@ -9,8 +9,8 @@ Read `/CLAUDE.md` before changing code.
 ## What this folder contains
 
 - `contracts/AgentTrustEscrow.sol` — USDC escrow + Kleros V2 arbitrable
-- `contracts/interfaces/IKlerosV2.sol` — `IArbitratorV2`, `IArbitrableV2`, `IEvidenceModule`
-- `contracts/mocks/` — local `MockUSDC` and `MockKlerosCore`
+- `contracts/interfaces/IKlerosV2.sol` — `IArbitratorV2`, `IArbitrableV2`, `IEvidenceModule`, `IDisputeTemplateRegistry`
+- `contracts/mocks/` — local `MockUSDC`, `MockKlerosCore`, `MockEvidenceModule`, and `MockDisputeTemplateRegistry`
 - `test/AgentTrustEscrow.test.ts`
 - `scripts/deploy.ts` — Arbitrum Sepolia deploy; writes `/shared/abi/AgentTrustEscrow.json`
 
@@ -22,6 +22,7 @@ Read `/CLAUDE.md` before changing code.
 - KlerosCore `0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479`
 - DisputeResolver `0xed31bEE8b1F7cE89E93033C0d3B2ccF4cEb27652`
 - EvidenceModule `0xA88A9a25cE7f1d8b3941dA3b322Ba91D009E1397`
+- DisputeTemplateRegistry `0xe763d31Cb096B4bc7294012B78FC7F148324ebcb`
 - Court 8, 3 jurors, dispute kit 1
 - Extra data: `abi.encode(8, 3, 1)`
 - Client demo `0xefef200D2b22968fa219B21Ae032713F4799eBD5`
@@ -38,11 +39,15 @@ Arbitration cost is read live from KlerosCore. Never hardcode it.
 | `submitWork(taskId, deliverableUri)` | assigned agent, Funded | Status Submitted, set `reviewDeadline`, emit `WorkSubmitted` and `ReviewWindowStarted` |
 | `approveWork(taskId)` | client, Submitted | Pay agent, emit `WorkApproved` and `PaymentReleased` |
 | `claimAfterTimeout(taskId)` | assigned agent, Submitted, after `reviewDeadline` | Pay agent if the client did not approve or dispute, emit `PaymentReleased` and `TimeoutClaimed` |
-| `raiseDispute(taskId, evidenceUri)` payable | client or agent, Submitted | Live fee, `createDispute(2, extraData)`, status Disputed, emit `DisputeRaised` |
-| `submitEvidence(taskId, evidenceUri)` | client or agent, Disputed | Post counter-evidence for Kleros jurors, emit `Evidence` and `CounterEvidenceSubmitted` |
+| `raiseDispute(taskId, evidenceUri)` payable | client or agent, Submitted | Live fee, `createDispute(2, extraData)`, forward evidence to EvidenceModule, status Disputed, emit `DisputeRaised` and `DisputeRequest` with the registered `templateId` |
+| `submitEvidence(taskId, evidenceUri)` | client or agent, Disputed | Forward counter-evidence to EvidenceModule, emit `Evidence` and `CounterEvidenceSubmitted` |
 | `rule(disputeID, ruling)` | KlerosCore only | 1 pay agent, 2 refund client, 0 refund client |
 | `getArbitrationCost()` | anyone | Live fee in wei |
 | `getTask(taskId)` | anyone | Task struct |
+
+Constructor: `AgentTrustEscrow(usdc, klerosCore, evidenceModule, disputeTemplateRegistry)`. The constructor rejects the zero address and registers the AgentTrust `single-select` dispute template on `DisputeTemplateRegistry`, storing the returned `templateId`.
+
+Live Arbitrum Sepolia `EvidenceModule.submitEvidence(uint256 _externalDisputeID, string _evidence)` keys evidence by the `DisputeRequest` external ID. AgentTrustEscrow uses the task ID there, then forwards both `raiseDispute` and `submitEvidence` URIs to the module.
 
 `claimAfterTimeout` reverts while the task is `Disputed`, `Released`, or `Refunded`. Contested funds stay locked until Kleros `rule()`. `submitEvidence` is only for an open dispute; empty URIs, non-parties, and any other status revert.
 

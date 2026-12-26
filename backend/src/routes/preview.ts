@@ -1,13 +1,22 @@
 import fs from "fs";
 import path from "path";
 import { Router } from "express";
+import { renderDeliverablePreviewHtml } from "../agents/deliverable-files";
 import { HttpError, sendError } from "../errors";
 import { contentTypeFor, resolveSafeTaskPath, taskOutputDir } from "../paths";
-import { restoreDeliverableFile } from "../persist";
+import { restoreDeliverableFile, restoreTaskDeliverableFiles } from "../persist";
 import { taskStore } from "../store/memory";
 import { requireTaskId } from "../validation";
 
 export const previewRouter = Router();
+
+function isRootPreviewRequest(relativePath: string): boolean {
+  return !relativePath || relativePath === "/" || relativePath === "index.html";
+}
+
+function fileExists(filePath: string): boolean {
+  return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+}
 
 async function servePreview(taskIdParam: string, relativePath: string, res: import("express").Response) {
   try {
@@ -22,11 +31,26 @@ async function servePreview(taskIdParam: string, relativePath: string, res: impo
     if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
       filePath = path.join(filePath, "index.html");
     }
-    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    if (!fileExists(filePath)) {
       const restored = await restoreDeliverableFile(taskId, requested);
       if (restored) filePath = restored;
     }
-    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+
+    if (!fileExists(filePath) && isRootPreviewRequest(relativePath || requested)) {
+      await restoreTaskDeliverableFiles(taskId);
+      if (!fileExists(filePath)) {
+        const html = renderDeliverablePreviewHtml(task);
+        if (html) {
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("X-Content-Type-Options", "nosniff");
+          res.setHeader("Cache-Control", "no-store");
+          res.send(html);
+          return;
+        }
+      }
+    }
+
+    if (!fileExists(filePath)) {
       throw new HttpError(404, "PREVIEW_NOT_FOUND", "Preview file not found");
     }
 

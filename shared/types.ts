@@ -83,6 +83,12 @@ export enum AgentCategory {
   Design = "design",
   Backend = "backend",
   Testing = "testing",
+  Marketing = "marketing",
+  Research = "research",
+  Security = "security",
+  Data = "data",
+  Writing = "writing",
+  Other = "other",
   Orchestrator = "orchestrator",
 }
 
@@ -110,6 +116,8 @@ export interface AgentProfile {
   reputation: number;
   status: AgentStatus;
   walletAddress: Address;
+  /** Present for developer-registered agents. Built-in agents omit this field. */
+  endpointUrl?: string;
 }
 
 export interface AgentMessage {
@@ -217,6 +225,113 @@ export interface ListAgentsResponse {
   agents: AgentProfile[];
 }
 
+/** POST /api/agents
+ *  Body: RegisterAgentRequest
+ *  Registers an external developer agent. Returns 201 with the listed profile.
+ */
+export interface RegisterAgentRequest {
+  name: string;
+  description: string;
+  category: AgentCategory;
+  capabilities: string[];
+  /** Price in USDC base units (6 decimals). */
+  priceUsdc: string;
+  walletAddress: Address;
+  endpointUrl: string;
+}
+
+export interface RegisterAgentResponse {
+  agent: AgentProfile;
+}
+
+/**
+ * Developer-agent wallet authorization for PATCH/DELETE /api/agents/:id.
+ *
+ * Sign this exact UTF-8 string with the agent's currently registered wallet
+ * (wagmi `signMessageAsync({ message })`). Timestamp is Unix milliseconds.
+ * The backend accepts a signature for `AGENT_AUTH_MAX_AGE_MS` (5 minutes)
+ * and a small future clock skew of `AGENT_AUTH_CLOCK_SKEW_MS`.
+ *
+ * Example:
+ *   AgentTrust developer agent authorization
+ *   Action: update
+ *   Agent ID: dev_copy_agent_a1b2c3
+ *   Timestamp: 1735200000000
+ */
+export const AGENT_AUTH_ACTIONS = ["update", "delete"] as const;
+export type AgentAuthAction = (typeof AGENT_AUTH_ACTIONS)[number];
+export const AGENT_AUTH_MAX_AGE_MS = 5 * 60 * 1000;
+export const AGENT_AUTH_CLOCK_SKEW_MS = 60 * 1000;
+
+export function buildAgentAuthMessage(
+  action: AgentAuthAction,
+  agentId: string,
+  timestamp: number
+): string {
+  return [
+    "AgentTrust developer agent authorization",
+    `Action: ${action}`,
+    `Agent ID: ${agentId}`,
+    `Timestamp: ${timestamp}`,
+  ].join("\n");
+}
+
+/** GET /api/agents/:id/jobs */
+export interface AgentJobSummary {
+  taskId: string;
+  onChainTaskId: string;
+  /** This agent's price in the funded job, USDC base units (6 decimals). */
+  priceUsdc: string;
+  status: TaskStatus;
+  createdAt: string;
+}
+
+export interface ListAgentJobsResponse {
+  jobs: AgentJobSummary[];
+}
+
+/** PATCH /api/agents/:id
+ *  Body: UpdateAgentRequest
+ *  Edits a registered developer agent. Requires a wallet signature from the
+ *  agent's current walletAddress. Built-in agents cannot be edited.
+ */
+export interface UpdateAgentRequest {
+  name?: string;
+  description?: string;
+  category?: AgentCategory;
+  capabilities?: string[];
+  /** Price in USDC base units (6 decimals). */
+  priceUsdc?: string;
+  walletAddress?: Address;
+  endpointUrl?: string;
+  /** EVM personal_sign hex signature of `buildAgentAuthMessage("update", id, timestamp)`. */
+  signature: Hex;
+  /** Unix milliseconds included in the signed message. */
+  timestamp: number;
+}
+
+export interface UpdateAgentResponse {
+  agent: AgentProfile;
+}
+
+/** DELETE /api/agents/:id
+ *  Body and/or headers: DeleteAgentRequest
+ *  Removes a registered developer agent. Requires a wallet signature from the
+ *  agent's registered walletAddress. Built-in agents cannot be deleted.
+ *  Headers: `x-agent-signature`, `x-agent-timestamp`.
+ */
+export interface DeleteAgentRequest {
+  /** EVM personal_sign hex signature of `buildAgentAuthMessage("delete", id, timestamp)`. */
+  signature?: Hex;
+  /** Unix milliseconds included in the signed message. */
+  timestamp?: number;
+}
+
+export interface DeleteAgentResponse {
+  deleted: true;
+  id: string;
+}
+
 /** POST /api/tasks/plan
  *  Body: PlanTaskRequest
  *  Creates a task, runs Orchestrator decomposition, returns the plan and quote.
@@ -251,6 +366,7 @@ export interface ConfirmFundedResponse {
 /** GET /api/tasks/:id */
 export interface GetTaskResponse {
   task: TaskRecord;
+  messages?: AgentMessage[];
 }
 
 /** POST /api/tasks/:id/approve

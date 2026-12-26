@@ -8,6 +8,11 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
  * @notice Kleros V2 interfaces matching the Arbitrum Sepolia deployment.
  * @dev Sources:
  *      - https://github.com/kleros/kleros-v2 (IArbitratorV2, IArbitrableV2, IEvidence)
+ *      - Deployed EvidenceModule (master / Arbitrum Sepolia impl
+ *        0xC4e64e6E949936a18269937FC1e18cb11E3db14D):
+ *        submitEvidence(uint256 _externalDisputeID, string _evidence)
+ *      - Deployed DisputeTemplateRegistry:
+ *        setDisputeTemplate(string,string,string) returns (uint256)
  *      - Pattern inspiration: https://github.com/kleros/kleros-x402 (MIT)
  *
  * Extra data for KlerosCore is ABI-encoded:
@@ -69,7 +74,12 @@ interface IArbitratorV2 {
 }
 
 /// @notice Minimal EvidenceModule surface used by AgentTrust.
-/// @dev Evidence group ID is the external dispute ID, not necessarily the Court case ID.
+/// @dev Matches the live Arbitrum Sepolia EvidenceModule
+///      (0xA88A9a25cE7f1d8b3941dA3b322Ba91D009E1397, version 0.8.0).
+///      The first argument is the evidence group ID: the `_externalDisputeID`
+///      emitted in DisputeRequest. AgentTrustEscrow uses the task ID there.
+///      The deployed function only emits Evidence; a wrong selector reverts,
+///      a wrong group ID would attach evidence to another case.
 interface IEvidenceModule {
     event Evidence(
         uint256 indexed _externalDisputeID,
@@ -78,4 +88,22 @@ interface IEvidenceModule {
     );
 
     function submitEvidence(uint256 _externalDisputeID, string calldata _evidence) external;
+}
+
+/// @notice DisputeTemplateRegistry surface used to register the AgentTrust template.
+/// @dev Matches kleros-v2 IDisputeTemplateRegistry and the live Arbitrum Sepolia
+///      registry at 0xe763d31Cb096B4bc7294012B78FC7F148324ebcb.
+interface IDisputeTemplateRegistry {
+    event DisputeTemplate(
+        uint256 indexed _templateId,
+        string indexed _templateTag,
+        string _templateData,
+        string _templateDataMappings
+    );
+
+    function setDisputeTemplate(
+        string memory _templateTag,
+        string memory _templateData,
+        string memory _templateDataMappings
+    ) external returns (uint256 templateId);
 }

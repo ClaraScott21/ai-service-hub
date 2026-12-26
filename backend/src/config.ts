@@ -34,11 +34,22 @@ function resolveWritableRoot(preferred: string, tmpName: string): string {
   }
 }
 
-export const GENERATED_ROOT = resolveWritableRoot(
+function resolveProcessRoot(preferred: string, tmpName: string): string {
+  // Node's test runner executes files in parallel child processes. Isolate on-disk
+  // stores so concurrent suites cannot clobber developer-agents.json or tasks.json.
+  if (process.env.NODE_TEST_CONTEXT) {
+    const isolated = path.join(os.tmpdir(), `${tmpName}-${process.pid}`);
+    fs.mkdirSync(isolated, { recursive: true });
+    return isolated;
+  }
+  return resolveWritableRoot(preferred, tmpName);
+}
+
+export const GENERATED_ROOT = resolveProcessRoot(
   path.resolve(BACKEND_ROOT, "generated"),
   "agenttrust-generated"
 );
-export const DATA_ROOT = resolveWritableRoot(path.resolve(BACKEND_ROOT, "data"), "agenttrust-data");
+export const DATA_ROOT = resolveProcessRoot(path.resolve(BACKEND_ROOT, "data"), "agenttrust-data");
 export const SHARED_ABI_PATH = path.resolve(BACKEND_ROOT, "../shared/abi/AgentTrustEscrow.json");
 
 export function getPort(): number {
@@ -135,4 +146,24 @@ export function getConfirmFundedRateLimitMax(): number {
 export function getPlanRateLimitWindowMs(): number {
   const parsed = Number(process.env.PLAN_RATE_LIMIT_WINDOW_MS);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 60_000;
+}
+
+export function getExternalAgentTimeoutMs(): number {
+  const parsed = Number(process.env.EXTERNAL_AGENT_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 120_000;
+}
+
+export function getAgentRegisterRateLimitMax(): number {
+  const parsed = Number(process.env.AGENT_REGISTER_RATE_LIMIT_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 10;
+}
+
+export function getAgentRegisterRateLimitWindowMs(): number {
+  const parsed = Number(process.env.AGENT_REGISTER_RATE_LIMIT_WINDOW_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 60_000;
+}
+
+export function getMaxDeveloperAgents(): number {
+  const parsed = Number(process.env.MAX_DEVELOPER_AGENTS);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 50;
 }

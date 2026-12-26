@@ -38,7 +38,7 @@ function getTaskOrThrow(id: string) {
   return task;
 }
 
-function taskResponse(taskId: string): GetTaskResponse & { messages: ReturnType<typeof taskStore.getMessages> } {
+function taskResponse(taskId: string): GetTaskResponse {
   return {
     task: getTaskOrThrow(taskId),
     messages: taskStore.getMessages(taskId),

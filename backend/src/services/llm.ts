@@ -50,7 +50,7 @@ async function callClaude(system: string, user: string): Promise<unknown> {
     },
     body: JSON.stringify({
       model: getClaudeModel(),
-      max_tokens: 2000,
+      max_tokens: 16000,
       system,
       messages: [{ role: "user", content: user }],
     }),

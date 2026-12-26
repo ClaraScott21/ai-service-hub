@@ -72,6 +72,7 @@ export function contentTypeFor(filePath: string): string {
     case ".ico":
       return "image/x-icon";
     case ".txt":
+    case ".md":
       return "text/plain; charset=utf-8";
     default:
       return "application/octet-stream";

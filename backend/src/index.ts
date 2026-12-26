@@ -1,6 +1,7 @@
+import { restoreDeveloperAgentsFromDatabase } from "./agents/registry";
 import { createApp } from "./app";
 import { getPort } from "./config";
-import { loadDatabaseSnapshot, restoreGeneratedFiles } from "./persist";
+import { flushPersistence, loadDatabaseSnapshot, restoreGeneratedFiles } from "./persist";
 import { taskStore } from "./store/memory";
 import { reputationStore } from "./store/reputation";
 import { replaceTaskAccessHashes } from "./taskAccess";
@@ -16,6 +17,8 @@ async function main() {
       reputationStore.replaceAll(snapshot.scores);
       restoreGeneratedFiles(snapshot.files);
       replaceTaskAccessHashes(snapshot.accessHashes);
+      restoreDeveloperAgentsFromDatabase(snapshot.developerAgents);
+      await flushPersistence();
     }
   } catch (error) {
     console.error(
