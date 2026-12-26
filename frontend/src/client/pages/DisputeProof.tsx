@@ -8,6 +8,7 @@ import { ExplorerLink } from "../../components/ExplorerLink";
 import { useEscrowTask } from "../hooks/useEscrowTask";
 import { useWallet } from "../../hooks/useWallet";
 import { hasDispute, sameAddress } from "../../lib/escrowTask";
+import { evidenceHref } from "../../lib/evidence";
 import { formatUsdcPrice } from "../../lib/format";
 import { paymentErrorText } from "../../lib/payment";
 
@@ -42,6 +43,7 @@ function DisputeDetails({ task }: { task: TaskRecord }) {
 
   const raisedTx = txHashOf("DisputeRaised");
   const ruledTx = txHashOf("DisputeResolved");
+  const evidenceLink = evidenceHref(onChain.evidenceUri);
   const canSendEvidence =
     onChain.status === EscrowTaskStatus.Disputed &&
     wallet.isCorrectChain &&
@@ -66,10 +68,10 @@ function DisputeDetails({ task }: { task: TaskRecord }) {
         </li>
         <li>
           Evidence:{" "}
-          {onChain.evidenceUri.startsWith("https://") ? (
+          {evidenceLink ? (
             <a
               className="break-all text-cyan-400 underline"
-              href={onChain.evidenceUri}
+              href={evidenceLink}
               target="_blank"
               rel="noopener noreferrer"
             >

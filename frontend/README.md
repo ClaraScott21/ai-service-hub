@@ -15,7 +15,7 @@ The starter installs and typechecks. It is not the finished product.
 - Four view shells: `MarketplaceCreateTask`, `LiveAgentRun`, `ResultPreview`, `DisputeProof`
 - Wallet connect in the header
 
-`GET /api/agents` is live on the backend starter. Other task routes currently return `501` until Member 3 implements them. Show that error. Do not fill the UI with fake plans or fake tx hashes.
+The client views call the live backend and Arbitrum Sepolia. Show API or chain errors as returned. Do not fill the UI with fake plans or fake tx hashes.
 
 ## Frozen constants
 

@@ -1,4 +1,7 @@
 import {
+  CHAIN_CONFIG,
+  DisputeRuling,
+  DisputeStatus,
   EscrowTaskStatus,
   TaskStatus,
   type Hex,
@@ -27,6 +30,55 @@ export function markTaskReleased(task: TaskRecord, txHash?: Hex): TaskRecord {
     ...task,
     status: TaskStatus.Released,
     approveTxHash: txHash || task.approveTxHash,
+  });
+}
+
+function markTaskDisputed(task: TaskRecord, onChain: {
+  disputeId: string;
+  disputedBy: TaskRecord["clientWallet"];
+  evidenceUri: string;
+}): TaskRecord {
+  if (task.status === TaskStatus.Disputed && task.dispute) {
+    return task;
+  }
+  return taskStore.set({
+    ...task,
+    status: TaskStatus.Disputed,
+    dispute: task.dispute ?? {
+      id: `dispute_${task.id}`,
+      taskId: task.id,
+      onChainTaskId: task.onChainTaskId,
+      disputeId: onChain.disputeId,
+      raisedBy: onChain.disputedBy,
+      evidenceUri: onChain.evidenceUri,
+      status: DisputeStatus.Open,
+      klerosCaseUrl: `${CHAIN_CONFIG.klerosCourtUrl}/#/cases/${onChain.disputeId}`,
+      createdAt: new Date().toISOString(),
+    },
+  });
+}
+
+function markTaskRuled(
+  task: TaskRecord,
+  onChain: { status: EscrowTaskStatus; ruling: number }
+): TaskRecord {
+  const nextStatus =
+    onChain.status === EscrowTaskStatus.Released ? TaskStatus.Released : TaskStatus.Refunded;
+  let current = task;
+  if (nextStatus === TaskStatus.Released) {
+    current = markTaskReleased(current);
+  } else if (current.status !== TaskStatus.Refunded) {
+    current = taskStore.set({ ...current, status: TaskStatus.Refunded });
+  }
+  if (!current.dispute) return current;
+  return taskStore.set({
+    ...current,
+    dispute: {
+      ...current.dispute,
+      ruling: onChain.ruling as DisputeRuling,
+      status: DisputeStatus.Executed,
+      resolvedAt: current.dispute.resolvedAt || new Date().toISOString(),
+    },
   });
 }
 
@@ -59,9 +111,23 @@ export async function syncTaskFromChain(task: TaskRecord): Promise<TaskRecord> {
 
   if (
     (current.status === TaskStatus.Submitted || current.status === TaskStatus.Approved) &&
+    onChain.status === EscrowTaskStatus.Disputed
+  ) {
+    current = markTaskDisputed(current, onChain);
+  }
+
+  if (
+    (current.status === TaskStatus.Submitted || current.status === TaskStatus.Approved) &&
     onChain.status === EscrowTaskStatus.Released
   ) {
     current = markTaskReleased(current);
+  }
+
+  if (
+    current.status === TaskStatus.Disputed &&
+    (onChain.status === EscrowTaskStatus.Released || onChain.status === EscrowTaskStatus.Refunded)
+  ) {
+    current = markTaskRuled(current, onChain);
   }
 
   return current;

@@ -10,10 +10,15 @@ export default defineConfig({
     },
   },
   server: {
+    host: true,
     port: 5173,
     proxy: {
       "/api": "http://localhost:3001",
       "/preview": "http://localhost:3001",
     },
+  },
+  build: {
+    // wagmi + viem land just over Vite's 500 kB default after minify.
+    chunkSizeWarningLimit: 600,
   },
 });

@@ -253,7 +253,7 @@ describe("developer agent registration and webhooks", () => {
 
       assert.equal(planned.status, 201);
       assert.ok(planned.body.task.selectedAgents.includes(developerId));
-      assert.equal(planned.body.task.quotedPriceUsdc, "6500000");
+      assert.equal(planned.body.task.quotedPriceUsdc, "560000");
       assert.ok(
         planned.body.task.subtasks.some(
           (subtask: { assignedAgent: string }) => subtask.assignedAgent === developerId

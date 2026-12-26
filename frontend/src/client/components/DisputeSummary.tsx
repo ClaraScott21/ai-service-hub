@@ -1,15 +1,42 @@
+import { useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { TaskRecord } from "@shared/types";
-import { EscrowTaskStatus } from "@shared/types";
+import { EscrowTaskStatus, TaskStatus } from "@shared/types";
+import { api } from "../../api/client";
 import type { EscrowTask } from "../../lib/escrowTask";
 import { klerosCaseUrl, rulingText } from "../../lib/escrowTask";
+import { useEscrowTask } from "../hooks/useEscrowTask";
 import { useTaskAction } from "../hooks/useTaskAction";
+import { taskQueryKey } from "../hooks/useTask";
 import { confirmDispute } from "../lib/taskActions";
 import { ActionStatus } from "./ActionStatus";
 
 /** Dispute status and case link from the escrow, plus a way to finish the backend step. */
 export function DisputeSummary({ task, onChain }: { task: TaskRecord; onChain: EscrowTask }) {
   const { progress, isBusy, run } = useTaskAction(task);
+  const { txHashOf } = useEscrowTask(task);
+  const queryClient = useQueryClient();
+  const recordedRuling = useRef<string | null>(null);
   const isOpen = onChain.status === EscrowTaskStatus.Disputed;
+  const ruledTx = txHashOf("DisputeResolved");
+
+  useEffect(() => {
+    if (isOpen || !ruledTx || task.status !== TaskStatus.Disputed) return;
+    if (recordedRuling.current === ruledTx) return;
+    recordedRuling.current = ruledTx;
+    void api
+      .recordRuling(task.id, {
+        txHash: ruledTx,
+        disputeId: onChain.disputeId,
+        ruling: onChain.ruling,
+      })
+      .then((result) => {
+        queryClient.setQueryData(taskQueryKey(task.id), result.task);
+      })
+      .catch(() => {
+        recordedRuling.current = null;
+      });
+  }, [isOpen, onChain.disputeId, onChain.ruling, queryClient, ruledTx, task.id, task.status]);
 
   return (
     <div className="space-y-3 text-sm">

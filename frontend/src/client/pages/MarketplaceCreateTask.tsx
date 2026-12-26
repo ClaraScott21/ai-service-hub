@@ -19,7 +19,7 @@ import { applyClarifications } from "../lib/promptClarifier";
 
 const FIELD_CLASS =
   "mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950/80 p-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30";
-const BUDGET_PRESETS = ["6", "10"];
+const BUDGET_PRESETS = ["0.1", "1"];
 
 function planErrorText(error: Error): string {
   if (error instanceof ApiRequestError && error.code === "BUDGET_TOO_LOW") {
@@ -105,7 +105,7 @@ export function MarketplaceCreateTask() {
     if (!wallet.address) return setFormError("Connect your wallet first.");
     if (!nextDescription.trim()) return setFormError("Describe your task.");
     if (!budgetUsdc) {
-      return setFormError("Enter a budget above 0, with up to 6 decimals. Example: 6 or 6.5");
+      return setFormError("Enter a budget above 0, with up to 6 decimals. Example: 0.1 or 1");
     }
     if (!nextCriteria.trim()) return setFormError("Add at least one acceptance criterion.");
     if (!confirmed) return setFormError("Tick the box to confirm how the work will be judged.");
@@ -266,7 +266,7 @@ export function MarketplaceCreateTask() {
                 id="task-budget"
                 className={`${FIELD_CLASS} mt-0 sm:flex-1`}
                 inputMode="decimal"
-                placeholder="Example: 6"
+                placeholder="Example: 0.1"
                 value={budget}
                 onChange={(event) => setBudget(event.target.value)}
               />

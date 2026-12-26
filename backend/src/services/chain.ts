@@ -139,6 +139,32 @@ function publicClient() {
   });
 }
 
+/** Keep submitWork above Arbitrum Sepolia base-fee ticks during the live demo. */
+export function bufferedMaxFeePerGas(baseFeePerGas: bigint, estimatedMaxFeePerGas: bigint): bigint {
+  const doubledBase = baseFeePerGas * 2n;
+  const doubledEstimate = estimatedMaxFeePerGas * 2n;
+  return doubledEstimate > doubledBase ? doubledEstimate : doubledBase;
+}
+
+async function submitWorkFees(client: ReturnType<typeof publicClient>): Promise<{
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+}> {
+  const [block, estimatedFees, maxPriorityFeePerGas] = await Promise.all([
+    client.getBlock({ blockTag: "latest" }),
+    client.estimateFeesPerGas().catch(() => null),
+    client.estimateMaxPriorityFeePerGas().catch(() => 0n),
+  ]);
+  const baseFeePerGas = block.baseFeePerGas ?? 0n;
+  const estimatedMaxFeePerGas = estimatedFees?.maxFeePerGas ?? baseFeePerGas + maxPriorityFeePerGas;
+  const maxFeePerGas = bufferedMaxFeePerGas(baseFeePerGas, estimatedMaxFeePerGas);
+  return {
+    maxFeePerGas: maxFeePerGas > 0n ? maxFeePerGas : estimatedMaxFeePerGas || 1n,
+    maxPriorityFeePerGas:
+      maxPriorityFeePerGas > maxFeePerGas && maxFeePerGas > 0n ? maxFeePerGas : maxPriorityFeePerGas,
+  };
+}
+
 async function requireSuccessfulReceipt(txHash: Hex): Promise<TransactionReceipt> {
   const client = publicClient();
   const chainId = await client.getChainId();
@@ -523,11 +549,14 @@ const liveVerifier: ChainVerifier = {
       chain: arbitrumSepolia,
       transport: http(getRpcUrl()),
     });
+    const fees = await submitWorkFees(publicClient());
     const hash = await wallet.writeContract({
       address: input.escrowAddress,
       abi: artifact.abi,
       functionName: "submitWork",
       args: [BigInt(input.onChainTaskId), input.deliverableUri],
+      maxFeePerGas: fees.maxFeePerGas,
+      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
     });
     const receipt = await publicClient().waitForTransactionReceipt({ hash });
     if (receipt.status !== "success") {
