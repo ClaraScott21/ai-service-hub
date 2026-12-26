@@ -52,6 +52,7 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
         address disputedBy;
         uint256 reviewWindow;
         uint256 reviewDeadline;
+        uint256 deliveryDeadline;
     }
 
     uint256 public constant RULING_REFUSE = 0;
@@ -63,6 +64,7 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
     uint256 public constant DISPUTE_KIT_ID = 1;
     uint256 public constant DEFAULT_REVIEW_WINDOW = 3 days;
     uint256 public constant MIN_REVIEW_WINDOW = 60;
+    uint256 public constant DEFAULT_DELIVERY_WINDOW = 1 days;
 
     IERC20 public immutable usdc;
     IArbitratorV2 public immutable klerosCore;
@@ -95,6 +97,8 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
     event WorkApproved(uint256 indexed taskId, address indexed client);
     event PaymentReleased(uint256 indexed taskId, address indexed agent, uint256 amount);
     event PaymentRefunded(uint256 indexed taskId, address indexed client, uint256 amount);
+    event TaskFailedRefunded(uint256 indexed taskId, address indexed client, uint256 amount);
+    event UndeliveredRefunded(uint256 indexed taskId, address indexed client, uint256 amount);
     event TimeoutClaimed(uint256 indexed taskId, address indexed agent, uint256 amount);
     event DisputeRaised(
         uint256 indexed taskId,
@@ -128,6 +132,7 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
     error EmptyUri();
     error ReviewWindowTooShort(uint256 provided, uint256 minimum);
     error ReviewWindowNotElapsed(uint256 currentTime, uint256 deadline);
+    error DeliveryWindowNotElapsed(uint256 currentTime, uint256 deadline);
 
     constructor(
         address _usdc,
@@ -213,6 +218,41 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
 
         emit WorkApproved(taskId, msg.sender);
         emit PaymentReleased(taskId, task.agent, task.amount);
+    }
+
+    /// @notice Agent refunds the client when the funded task failed before delivery.
+    /// @dev Only the assigned agent may call this, and only while the task is Funded.
+    function refundFailedTask(uint256 taskId) external nonReentrant {
+        Task storage task = _requireTask(taskId);
+        if (msg.sender != task.agent) revert NotAgent();
+        if (task.status != TaskStatus.Funded) {
+            revert InvalidStatus(TaskStatus.Funded, task.status);
+        }
+
+        task.status = TaskStatus.Refunded;
+        usdc.safeTransfer(task.client, task.amount);
+
+        emit PaymentRefunded(taskId, task.client, task.amount);
+        emit TaskFailedRefunded(taskId, task.client, task.amount);
+    }
+
+    /// @notice Client refunds escrowed USDC if the agent did not deliver by `deliveryDeadline`.
+    /// @dev Only the client may call this, only while Funded, and only after the delivery window.
+    function refundIfUndelivered(uint256 taskId) external nonReentrant {
+        Task storage task = _requireTask(taskId);
+        if (msg.sender != task.client) revert NotClient();
+        if (task.status != TaskStatus.Funded) {
+            revert InvalidStatus(TaskStatus.Funded, task.status);
+        }
+        if (block.timestamp < task.deliveryDeadline) {
+            revert DeliveryWindowNotElapsed(block.timestamp, task.deliveryDeadline);
+        }
+
+        task.status = TaskStatus.Refunded;
+        usdc.safeTransfer(task.client, task.amount);
+
+        emit PaymentRefunded(taskId, task.client, task.amount);
+        emit UndeliveredRefunded(taskId, task.client, task.amount);
     }
 
     /// @notice Agent claims escrowed USDC after the client review window elapses.
@@ -370,6 +410,7 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
         task.metadataUri = metadataUri;
         task.status = TaskStatus.Funded;
         task.reviewWindow = reviewWindow;
+        task.deliveryDeadline = block.timestamp + DEFAULT_DELIVERY_WINDOW;
 
         usdc.safeTransferFrom(msg.sender, address(this), amount);
 

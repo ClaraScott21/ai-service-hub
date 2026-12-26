@@ -34,10 +34,12 @@ Arbitration cost is read live from KlerosCore. Never hardcode it.
 
 | Function | Caller | Effect |
 |---|---|---|
-| `createTask(agent, amount, acceptanceCriteriaHash, metadataUri)` | client | Pull USDC, status Funded, 3-day review window, emit `TaskCreated` |
-| `createTaskWithWindow(agent, amount, acceptanceCriteriaHash, metadataUri, reviewWindowSeconds)` | client | Same as `createTask` with a custom window (`>= 60` seconds) |
+| `createTask(agent, amount, acceptanceCriteriaHash, metadataUri)` | client | Pull USDC, status Funded, 3-day review window, 1-day `deliveryDeadline`, emit `TaskCreated` |
+| `createTaskWithWindow(agent, amount, acceptanceCriteriaHash, metadataUri, reviewWindowSeconds)` | client | Same as `createTask` with a custom review window (`>= 60` seconds). Delivery window stays `DEFAULT_DELIVERY_WINDOW` (1 day) |
 | `submitWork(taskId, deliverableUri)` | assigned agent, Funded | Status Submitted, set `reviewDeadline`, emit `WorkSubmitted` and `ReviewWindowStarted` |
 | `approveWork(taskId)` | client, Submitted | Pay agent, emit `WorkApproved` and `PaymentReleased` |
+| `refundFailedTask(taskId)` | assigned agent, Funded | Agent reports failure before delivery. Refund USDC to the client, status Refunded, emit `PaymentRefunded` and `TaskFailedRefunded` |
+| `refundIfUndelivered(taskId)` | client, Funded, after `deliveryDeadline` | Refund USDC to the client if work was never submitted, emit `PaymentRefunded` and `UndeliveredRefunded`. Reverts with `DeliveryWindowNotElapsed` before the deadline |
 | `claimAfterTimeout(taskId)` | assigned agent, Submitted, after `reviewDeadline` | Pay agent if the client did not approve or dispute, emit `PaymentReleased` and `TimeoutClaimed` |
 | `raiseDispute(taskId, evidenceUri)` payable | client or agent, Submitted | Live fee, `createDispute(2, extraData)`, forward evidence to EvidenceModule, status Disputed, emit `DisputeRaised` and `DisputeRequest` with the registered `templateId` |
 | `submitEvidence(taskId, evidenceUri)` | client or agent, Disputed | Forward counter-evidence to EvidenceModule, emit `Evidence` and `CounterEvidenceSubmitted` |
@@ -50,6 +52,8 @@ Constructor: `AgentTrustEscrow(usdc, klerosCore, evidenceModule, disputeTemplate
 Live Arbitrum Sepolia `EvidenceModule.submitEvidence(uint256 _externalDisputeID, string _evidence)` keys evidence by the `DisputeRequest` external ID. AgentTrustEscrow uses the task ID there, then forwards both `raiseDispute` and `submitEvidence` URIs to the module.
 
 `claimAfterTimeout` reverts while the task is `Disputed`, `Released`, or `Refunded`. Contested funds stay locked until Kleros `rule()`. `submitEvidence` is only for an open dispute; empty URIs, non-parties, and any other status revert.
+
+`refundFailedTask` is the agent-initiated Case 4 path: while the task is still `Funded`, the assigned agent can return the escrowed USDC to the client. `refundIfUndelivered` is the client-initiated Case 4 path: after `deliveryDeadline` (`block.timestamp + 1 days` at funding), the client can reclaim USDC if `submitWork` was never called. Both refunds revert after delivery (`Submitted` or later), for unauthorized callers, and on a second refund.
 
 ## AI assistant checklist
 
