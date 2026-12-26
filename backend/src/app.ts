@@ -1,0 +1,24 @@
+import cors from "cors";
+import express from "express";
+import { getFrontendOrigin } from "./config";
+import { agentsRouter } from "./routes/agents";
+import { healthRouter } from "./routes/health";
+import { previewRouter } from "./routes/preview";
+import { tasksRouter } from "./routes/tasks";
+
+export function createApp() {
+  const app = express();
+  app.use(cors({ origin: getFrontendOrigin() }));
+  app.use(express.json({ limit: "1mb" }));
+
+  app.use("/api", healthRouter);
+  app.use("/api", agentsRouter);
+  app.use("/api", tasksRouter);
+  app.use(previewRouter);
+
+  app.use((_req, res) => {
+    res.status(404).json({ error: "Not found", code: "NOT_FOUND" });
+  });
+
+  return app;
+}

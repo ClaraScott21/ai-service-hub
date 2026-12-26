@@ -1,17 +1,70 @@
-import type { TaskRecord } from "../../../shared/types";
+import fs from "fs";
+import path from "path";
+import type { AgentMessage, TaskRecord } from "../../../shared/types";
+import { DATA_ROOT } from "../config";
 
-/** In-memory store for the hackathon MVP. Replace with MongoDB if needed. */
+const TASKS_FILE = path.join(DATA_ROOT, "tasks.json");
+const MESSAGES_FILE = path.join(DATA_ROOT, "messages.json");
+
 const tasks = new Map<string, TaskRecord>();
+const messages = new Map<string, AgentMessage[]>();
+
+function persist(): void {
+  fs.mkdirSync(DATA_ROOT, { recursive: true });
+  fs.writeFileSync(TASKS_FILE, JSON.stringify([...tasks.values()], null, 2));
+  fs.writeFileSync(
+    MESSAGES_FILE,
+    JSON.stringify(Object.fromEntries(messages.entries()), null, 2)
+  );
+}
+
+function load(): void {
+  try {
+    if (fs.existsSync(TASKS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(TASKS_FILE, "utf8")) as TaskRecord[];
+      for (const task of parsed) tasks.set(task.id, task);
+    }
+    if (fs.existsSync(MESSAGES_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(MESSAGES_FILE, "utf8")) as Record<
+        string,
+        AgentMessage[]
+      >;
+      for (const [taskId, list] of Object.entries(parsed)) {
+        messages.set(taskId, list);
+      }
+    }
+  } catch {
+    // Keep an empty in-memory store if persisted files are unreadable.
+  }
+}
+
+load();
 
 export const taskStore = {
   get(id: string): TaskRecord | undefined {
     return tasks.get(id);
   },
   set(task: TaskRecord): TaskRecord {
-    tasks.set(task.id, task);
-    return task;
+    const next = { ...task, updatedAt: new Date().toISOString() };
+    tasks.set(next.id, next);
+    persist();
+    return next;
   },
   list(): TaskRecord[] {
     return [...tasks.values()];
+  },
+  getMessages(taskId: string): AgentMessage[] {
+    return [...(messages.get(taskId) || [])];
+  },
+  appendMessage(taskId: string, message: AgentMessage): AgentMessage[] {
+    const list = messages.get(taskId) || [];
+    list.push(message);
+    messages.set(taskId, list);
+    persist();
+    return [...list];
+  },
+  resetForTests(): void {
+    tasks.clear();
+    messages.clear();
   },
 };

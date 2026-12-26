@@ -10,6 +10,9 @@ const CRITERIA = ethers.keccak256(ethers.toUtf8Bytes("Working shoe store with ca
 const METADATA = "ipfs://agenttrust/task-metadata";
 const DELIVERABLE = "ipfs://agenttrust/deliverable";
 const EVIDENCE = "ipfs://agenttrust/evidence";
+const COUNTER_EVIDENCE = "ipfs://agenttrust/counter-evidence";
+const CLIENT_EVIDENCE = "ipfs://agenttrust/client-follow-up";
+const DEFAULT_REVIEW_WINDOW = 3 * 24 * 60 * 60;
 
 enum Status {
   None = 0,
@@ -245,6 +248,134 @@ describe("AgentTrustEscrow", function () {
       );
       expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(USDC("25"));
       expect(await usdc.balanceOf(agent.address)).to.equal(0);
+    });
+  });
+
+  describe("submitEvidence", function () {
+    async function disputedTask() {
+      const ctx = await submittedTask();
+      await ctx.escrow.connect(ctx.client).raiseDispute(ctx.taskId, EVIDENCE, { value: FEE });
+      return ctx;
+    }
+
+    it("lets the agent submit counter-evidence while Disputed", async function () {
+      const { escrow, agent, taskId } = await disputedTask();
+
+      await expect(escrow.connect(agent).submitEvidence(taskId, COUNTER_EVIDENCE))
+        .to.emit(escrow, "Evidence")
+        .withArgs(taskId, agent.address, COUNTER_EVIDENCE)
+        .and.to.emit(escrow, "CounterEvidenceSubmitted")
+        .withArgs(taskId, 0, agent.address, COUNTER_EVIDENCE);
+
+      expect(await escrow.getTaskStatus(taskId)).to.equal(Status.Disputed);
+    });
+
+    it("lets the client submit additional evidence while Disputed", async function () {
+      const { escrow, client, taskId } = await disputedTask();
+
+      await expect(escrow.connect(client).submitEvidence(taskId, CLIENT_EVIDENCE))
+        .to.emit(escrow, "Evidence")
+        .withArgs(taskId, client.address, CLIENT_EVIDENCE)
+        .and.to.emit(escrow, "CounterEvidenceSubmitted")
+        .withArgs(taskId, 0, client.address, CLIENT_EVIDENCE);
+    });
+
+    it("reverts when a non-party submits evidence", async function () {
+      const { escrow, stranger, taskId } = await disputedTask();
+
+      await expect(
+        escrow.connect(stranger).submitEvidence(taskId, COUNTER_EVIDENCE)
+      ).to.be.revertedWithCustomError(escrow, "NotParty");
+    });
+
+    it("reverts when the task is not Disputed", async function () {
+      const { escrow, client, taskId } = await submittedTask();
+
+      await expect(
+        escrow.connect(client).submitEvidence(taskId, COUNTER_EVIDENCE)
+      ).to.be.revertedWithCustomError(escrow, "InvalidStatus");
+    });
+
+    it("reverts when the evidence URI is empty", async function () {
+      const { escrow, agent, taskId } = await disputedTask();
+
+      await expect(escrow.connect(agent).submitEvidence(taskId, "")).to.be.revertedWithCustomError(
+        escrow,
+        "EmptyUri"
+      );
+    });
+  });
+
+  describe("claimAfterTimeout", function () {
+    async function increasePastReviewDeadline() {
+      await ethers.provider.send("evm_increaseTime", [DEFAULT_REVIEW_WINDOW + 1]);
+      await ethers.provider.send("evm_mine", []);
+    }
+
+    it("reverts before reviewDeadline", async function () {
+      const { escrow, agent, taskId } = await submittedTask();
+
+      await expect(escrow.connect(agent).claimAfterTimeout(taskId)).to.be.revertedWithCustomError(
+        escrow,
+        "ReviewWindowNotElapsed"
+      );
+    });
+
+    it("releases USDC to the agent after evm_increaseTime past reviewDeadline", async function () {
+      const { escrow, usdc, agent, taskId } = await submittedTask();
+      await increasePastReviewDeadline();
+
+      const agentBefore = await usdc.balanceOf(agent.address);
+      await expect(escrow.connect(agent).claimAfterTimeout(taskId))
+        .to.emit(escrow, "PaymentReleased")
+        .withArgs(taskId, agent.address, USDC("25"))
+        .and.to.emit(escrow, "TimeoutClaimed")
+        .withArgs(taskId, agent.address, USDC("25"));
+
+      expect(await usdc.balanceOf(agent.address)).to.equal(agentBefore + USDC("25"));
+      expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(0);
+      expect(await escrow.getTaskStatus(taskId)).to.equal(Status.Released);
+    });
+
+    it("reverts if a non-agent calls claimAfterTimeout", async function () {
+      const { escrow, client, stranger, taskId } = await submittedTask();
+      await increasePastReviewDeadline();
+
+      await expect(escrow.connect(client).claimAfterTimeout(taskId)).to.be.revertedWithCustomError(
+        escrow,
+        "NotAgent"
+      );
+      await expect(escrow.connect(stranger).claimAfterTimeout(taskId)).to.be.revertedWithCustomError(
+        escrow,
+        "NotAgent"
+      );
+    });
+
+    it("reverts if the task was disputed before the deadline and keeps contested funds locked", async function () {
+      const { escrow, usdc, client, agent, taskId } = await submittedTask();
+      await escrow.connect(client).raiseDispute(taskId, EVIDENCE, { value: FEE });
+      await increasePastReviewDeadline();
+
+      await expect(escrow.connect(agent).claimAfterTimeout(taskId)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+      expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(USDC("25"));
+      expect(await usdc.balanceOf(agent.address)).to.equal(0);
+      expect(await escrow.getTaskStatus(taskId)).to.equal(Status.Disputed);
+    });
+
+    it("prevents a double claim after timeout", async function () {
+      const { escrow, usdc, agent, taskId } = await submittedTask();
+      await increasePastReviewDeadline();
+
+      await escrow.connect(agent).claimAfterTimeout(taskId);
+      await expect(escrow.connect(agent).claimAfterTimeout(taskId)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+      expect(await usdc.balanceOf(agent.address)).to.equal(USDC("25"));
+      expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(0);
     });
   });
 });

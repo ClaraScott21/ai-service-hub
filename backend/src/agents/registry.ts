@@ -3,11 +3,14 @@ import {
   AgentProfile,
   AgentStatus,
   CHAIN_CONFIG,
+  PRE_REGISTERED_AGENT_IDS,
+  type PreRegisteredAgentId,
 } from "../../../shared/types";
+import { reputationStore } from "../store/reputation";
 
 const agentWallet = CHAIN_CONFIG.demoWallets.agent;
 
-export const PRE_REGISTERED_AGENTS: AgentProfile[] = [
+const BASE_AGENTS: Omit<AgentProfile, "reputation" | "status">[] = [
   {
     id: "frontend_agent",
     name: "Frontend Agent",
@@ -15,8 +18,6 @@ export const PRE_REGISTERED_AGENTS: AgentProfile[] = [
     category: AgentCategory.Frontend,
     capabilities: ["react", "ui", "checkout"],
     priceUsdc: "2000000",
-    reputation: 0,
-    status: AgentStatus.Idle,
     walletAddress: agentWallet,
   },
   {
@@ -26,8 +27,6 @@ export const PRE_REGISTERED_AGENTS: AgentProfile[] = [
     category: AgentCategory.Design,
     capabilities: ["logo", "branding", "product-images"],
     priceUsdc: "1000000",
-    reputation: 0,
-    status: AgentStatus.Idle,
     walletAddress: agentWallet,
   },
   {
@@ -37,8 +36,6 @@ export const PRE_REGISTERED_AGENTS: AgentProfile[] = [
     category: AgentCategory.Backend,
     capabilities: ["api", "catalog", "checkout"],
     priceUsdc: "2000000",
-    reputation: 0,
-    status: AgentStatus.Idle,
     walletAddress: agentWallet,
   },
   {
@@ -48,8 +45,44 @@ export const PRE_REGISTERED_AGENTS: AgentProfile[] = [
     category: AgentCategory.Testing,
     capabilities: ["verification", "preview", "acceptance-criteria"],
     priceUsdc: "1000000",
-    reputation: 0,
-    status: AgentStatus.Idle,
     walletAddress: agentWallet,
   },
 ];
+
+const busy = new Set<string>();
+
+export function isPreRegisteredAgentId(id: string): id is PreRegisteredAgentId {
+  return (PRE_REGISTERED_AGENT_IDS as readonly string[]).includes(id);
+}
+
+export function getAgentById(id: string): AgentProfile | undefined {
+  return listAgents().find((agent) => agent.id === id);
+}
+
+export function listAgents(): AgentProfile[] {
+  return BASE_AGENTS.map((agent) => ({
+    ...agent,
+    reputation: reputationStore.get(agent.id),
+    status: busy.has(agent.id) ? AgentStatus.Busy : AgentStatus.Idle,
+  }));
+}
+
+export function setAgentBusy(agentId: string, isBusy: boolean): void {
+  if (isBusy) busy.add(agentId);
+  else busy.delete(agentId);
+}
+
+export function quoteAgents(agentIds: string[]): string {
+  let total = 0n;
+  for (const id of agentIds) {
+    const agent = BASE_AGENTS.find((item) => item.id === id);
+    if (!agent) {
+      throw new Error(`Unknown agent ${id}`);
+    }
+    total += BigInt(agent.priceUsdc);
+  }
+  return total.toString();
+}
+
+/** @deprecated Use listAgents() so reputation stays live. */
+export const PRE_REGISTERED_AGENTS: AgentProfile[] = listAgents();

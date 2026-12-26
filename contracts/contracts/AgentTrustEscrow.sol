@@ -45,6 +45,8 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
         uint256 disputeId;
         uint256 ruling;
         address disputedBy;
+        uint256 reviewWindow;
+        uint256 reviewDeadline;
     }
 
     uint256 public constant RULING_REFUSE = 0;
@@ -54,6 +56,8 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
     uint256 public constant COURT_ID = 8;
     uint256 public constant MIN_JURORS = 3;
     uint256 public constant DISPUTE_KIT_ID = 1;
+    uint256 public constant DEFAULT_REVIEW_WINDOW = 3 days;
+    uint256 public constant MIN_REVIEW_WINDOW = 60;
 
     IERC20 public immutable usdc;
     IArbitratorV2 public immutable klerosCore;
@@ -74,9 +78,11 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
         string metadataUri
     );
     event WorkSubmitted(uint256 indexed taskId, address indexed agent, string deliverableUri);
+    event ReviewWindowStarted(uint256 indexed taskId, uint256 reviewDeadline);
     event WorkApproved(uint256 indexed taskId, address indexed client);
     event PaymentReleased(uint256 indexed taskId, address indexed agent, uint256 amount);
     event PaymentRefunded(uint256 indexed taskId, address indexed client, uint256 amount);
+    event TimeoutClaimed(uint256 indexed taskId, address indexed agent, uint256 amount);
     event DisputeRaised(
         uint256 indexed taskId,
         uint256 indexed disputeId,
@@ -86,6 +92,12 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
     );
     event DisputeResolved(uint256 indexed taskId, uint256 indexed disputeId, uint256 ruling);
     event Evidence(uint256 indexed _externalDisputeID, address indexed _party, string _evidence);
+    event CounterEvidenceSubmitted(
+        uint256 indexed taskId,
+        uint256 indexed disputeId,
+        address indexed party,
+        string evidenceUri
+    );
 
     error ZeroAddress();
     error ZeroAmount();
@@ -101,6 +113,8 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
     error DisputeAlreadyRuled(uint256 disputeId);
     error UnknownDispute(uint256 disputeId);
     error EmptyUri();
+    error ReviewWindowTooShort(uint256 provided, uint256 minimum);
+    error ReviewWindowNotElapsed(uint256 currentTime, uint256 deadline);
 
     constructor(address _usdc, address _klerosCore, address _evidenceModule) {
         if (_usdc == address(0) || _klerosCore == address(0) || _evidenceModule == address(0)) {
@@ -114,32 +128,29 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
     }
 
     /// @notice Client locks USDC and assigns an agent. Caller must have approved this contract.
+    /// @dev Uses DEFAULT_REVIEW_WINDOW (3 days) so existing callers stay compatible.
     function createTask(
         address agent,
         uint256 amount,
         bytes32 acceptanceCriteriaHash,
         string calldata metadataUri
     ) external nonReentrant returns (uint256 taskId) {
-        if (agent == address(0)) revert ZeroAddress();
-        if (agent == msg.sender) revert InvalidAgent();
-        if (amount == 0) revert ZeroAmount();
-        if (bytes(metadataUri).length == 0) revert EmptyUri();
+        return _createTask(agent, amount, acceptanceCriteriaHash, metadataUri, DEFAULT_REVIEW_WINDOW);
+    }
 
-        taskId = nextTaskId;
-        nextTaskId += 1;
-
-        Task storage task = tasks[taskId];
-        task.id = taskId;
-        task.client = msg.sender;
-        task.agent = agent;
-        task.amount = amount;
-        task.acceptanceCriteriaHash = acceptanceCriteriaHash;
-        task.metadataUri = metadataUri;
-        task.status = TaskStatus.Funded;
-
-        usdc.safeTransferFrom(msg.sender, address(this), amount);
-
-        emit TaskCreated(taskId, msg.sender, agent, amount, acceptanceCriteriaHash, metadataUri);
+    /// @notice Same as createTask, with a custom review window for live demos.
+    /// @param reviewWindowSeconds Must be at least MIN_REVIEW_WINDOW (60 seconds).
+    function createTaskWithWindow(
+        address agent,
+        uint256 amount,
+        bytes32 acceptanceCriteriaHash,
+        string calldata metadataUri,
+        uint256 reviewWindowSeconds
+    ) external nonReentrant returns (uint256 taskId) {
+        if (reviewWindowSeconds < MIN_REVIEW_WINDOW) {
+            revert ReviewWindowTooShort(reviewWindowSeconds, MIN_REVIEW_WINDOW);
+        }
+        return _createTask(agent, amount, acceptanceCriteriaHash, metadataUri, reviewWindowSeconds);
     }
 
     /// @notice Assigned agent submits a deliverable URI while the task is Funded.
@@ -153,8 +164,10 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
 
         task.deliverableUri = deliverableUri;
         task.status = TaskStatus.Submitted;
+        task.reviewDeadline = block.timestamp + task.reviewWindow;
 
         emit WorkSubmitted(taskId, msg.sender, deliverableUri);
+        emit ReviewWindowStarted(taskId, task.reviewDeadline);
     }
 
     /// @notice Client approves submitted work and releases USDC to the agent.
@@ -170,6 +183,25 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
 
         emit WorkApproved(taskId, msg.sender);
         emit PaymentReleased(taskId, task.agent, task.amount);
+    }
+
+    /// @notice Agent claims escrowed USDC after the client review window elapses.
+    /// @dev Only while Submitted. A dispute locks funds until Kleros rules.
+    function claimAfterTimeout(uint256 taskId) external nonReentrant {
+        Task storage task = _requireTask(taskId);
+        if (msg.sender != task.agent) revert NotAgent();
+        if (task.status != TaskStatus.Submitted) {
+            revert InvalidStatus(TaskStatus.Submitted, task.status);
+        }
+        if (block.timestamp < task.reviewDeadline) {
+            revert ReviewWindowNotElapsed(block.timestamp, task.reviewDeadline);
+        }
+
+        task.status = TaskStatus.Released;
+        usdc.safeTransfer(task.agent, task.amount);
+
+        emit PaymentReleased(taskId, task.agent, task.amount);
+        emit TimeoutClaimed(taskId, task.agent, task.amount);
     }
 
     /// @notice Client or agent opens a Kleros V2 dispute while the task is Submitted.
@@ -244,6 +276,20 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
         emit DisputeResolved(taskId, _disputeID, _ruling);
     }
 
+    /// @notice Client or agent posts additional evidence while a dispute is open.
+    /// @dev Emits Kleros-style Evidence so jurors and indexers can pick up the URI.
+    function submitEvidence(uint256 taskId, string calldata evidenceUri) external {
+        Task storage task = _requireTask(taskId);
+        if (msg.sender != task.client && msg.sender != task.agent) revert NotParty();
+        if (task.status != TaskStatus.Disputed) {
+            revert InvalidStatus(TaskStatus.Disputed, task.status);
+        }
+        if (bytes(evidenceUri).length == 0) revert EmptyUri();
+
+        emit Evidence(taskId, msg.sender, evidenceUri);
+        emit CounterEvidenceSubmitted(taskId, task.disputeId, msg.sender, evidenceUri);
+    }
+
     /// @notice Live arbitration fee in wei, read from KlerosCore.
     function getArbitrationCost() external view returns (uint256) {
         return klerosCore.arbitrationCost(arbitratorExtraData);
@@ -262,5 +308,35 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
     function _requireTask(uint256 taskId) internal view returns (Task storage task) {
         task = tasks[taskId];
         if (task.status == TaskStatus.None) revert TaskNotFound(taskId);
+    }
+
+    function _createTask(
+        address agent,
+        uint256 amount,
+        bytes32 acceptanceCriteriaHash,
+        string calldata metadataUri,
+        uint256 reviewWindow
+    ) internal returns (uint256 taskId) {
+        if (agent == address(0)) revert ZeroAddress();
+        if (agent == msg.sender) revert InvalidAgent();
+        if (amount == 0) revert ZeroAmount();
+        if (bytes(metadataUri).length == 0) revert EmptyUri();
+
+        taskId = nextTaskId;
+        nextTaskId += 1;
+
+        Task storage task = tasks[taskId];
+        task.id = taskId;
+        task.client = msg.sender;
+        task.agent = agent;
+        task.amount = amount;
+        task.acceptanceCriteriaHash = acceptanceCriteriaHash;
+        task.metadataUri = metadataUri;
+        task.status = TaskStatus.Funded;
+        task.reviewWindow = reviewWindow;
+
+        usdc.safeTransferFrom(msg.sender, address(this), amount);
+
+        emit TaskCreated(taskId, msg.sender, agent, amount, acceptanceCriteriaHash, metadataUri);
     }
 }
