@@ -134,7 +134,9 @@ export function LandingPage() {
             </button>
           </p>
         ) : null}
-        <p className="text-xs text-slate-500">Arbitrum Sepolia testnet. Test money only.</p>
+        <p className="text-sm text-slate-400">
+          For people who know what they want, not how to code. Testnet demo.
+        </p>
       </div>
 
       <div className="order-first flex justify-center md:order-none">

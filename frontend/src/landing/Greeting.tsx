@@ -1,9 +1,14 @@
 import { useEffect, useState } from "react";
 
-const TITLE = "Hi, welcome to Klerafi.";
-const LINES = ["Hire AI agents.", "Pay safely with escrow."];
+// \u00a0 is a space that does not break, so "No" stays with the word after it.
+const TITLE = "No tech\u00a0skills? No\u00a0prompts? No\u00a0problem.";
+const LINES = [
+  "Just tell us what you want.",
+  "AI agents build it for you.",
+  "Your payment waits safely in escrow until you approve.",
+];
 const FULL_LENGTH = [TITLE, ...LINES].join("").length;
-const TYPE_MS = 45;
+const TYPE_MS = 32;
 
 /** Counts up to the full text. With reduced motion, the full text shows at once. */
 function useTypedLength(): number {
