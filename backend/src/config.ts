@@ -78,3 +78,13 @@ export function getAgentPrivateKey(): `0x${string}` | undefined {
   if (!value) return undefined;
   return (value.startsWith("0x") ? value : `0x${value}`) as `0x${string}`;
 }
+
+export function getPlanRateLimitMax(): number {
+  const parsed = Number(process.env.PLAN_RATE_LIMIT_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 20;
+}
+
+export function getPlanRateLimitWindowMs(): number {
+  const parsed = Number(process.env.PLAN_RATE_LIMIT_WINDOW_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 60_000;
+}

@@ -9,6 +9,15 @@ const MESSAGES_FILE = path.join(DATA_ROOT, "messages.json");
 const tasks = new Map<string, TaskRecord>();
 const messages = new Map<string, AgentMessage[]>();
 
+export function normalizeOnChainTaskId(onChainTaskId: string): string {
+  const trimmed = onChainTaskId.trim();
+  try {
+    return BigInt(trimmed).toString();
+  } catch {
+    return trimmed.toLowerCase();
+  }
+}
+
 function persist(): void {
   fs.mkdirSync(DATA_ROOT, { recursive: true });
   fs.writeFileSync(TASKS_FILE, JSON.stringify([...tasks.values()], null, 2));
@@ -52,6 +61,16 @@ export const taskStore = {
   },
   list(): TaskRecord[] {
     return [...tasks.values()];
+  },
+  findByFundTxHash(txHash: string): TaskRecord | undefined {
+    const needle = txHash.toLowerCase();
+    return [...tasks.values()].find((task) => task.fundTxHash?.toLowerCase() === needle);
+  },
+  findByOnChainTaskId(onChainTaskId: string): TaskRecord | undefined {
+    const needle = normalizeOnChainTaskId(onChainTaskId);
+    return [...tasks.values()].find(
+      (task) => task.onChainTaskId && normalizeOnChainTaskId(task.onChainTaskId) === needle
+    );
   },
   getMessages(taskId: string): AgentMessage[] {
     return [...(messages.get(taskId) || [])];

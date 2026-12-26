@@ -1,6 +1,7 @@
 import http from "http";
 import { AddressInfo } from "net";
 import { createApp } from "../src/app";
+import { resetPlanRateLimitForTests } from "../src/middleware/planRateLimit";
 import { setChainVerifierForTests, type ChainVerifier } from "../src/services/chain";
 import { setLlmClientForTests, type LlmClient } from "../src/services/llm";
 import { setPinataClientForTests, type PinataClient } from "../src/services/pinata";
@@ -37,6 +38,7 @@ export function installMocks(options?: {
 }) {
   taskStore.resetForTests();
   reputationStore.resetForTests();
+  resetPlanRateLimitForTests();
   setLlmClientForTests(
     options?.llm || {
       async completeJson() {
@@ -68,8 +70,15 @@ export function installMocks(options?: {
     ...overrides,
   });
 
+  let onChainStatus = EscrowTaskStatus.Funded;
+  let onChainEvidenceUri = "ipfs://evidence";
+  let onChainDisputeId = "0";
+  let onChainRuling = 0;
+  let onChainDisputedBy: OnChainTask["disputedBy"] = "0x0000000000000000000000000000000000000000";
+
   const chain: ChainVerifier = {
     async verifyCreateTask(input) {
+      onChainStatus = EscrowTaskStatus.Funded;
       return baseTask({
         amount: input.quotedPriceUsdc,
         acceptanceCriteriaHash: input.acceptanceCriteriaHash,
@@ -78,9 +87,18 @@ export function installMocks(options?: {
       });
     },
     async verifyApprove() {
+      onChainStatus = EscrowTaskStatus.Released;
+      return baseTask({ status: EscrowTaskStatus.Released });
+    },
+    async verifyTimeoutClaim() {
+      onChainStatus = EscrowTaskStatus.Released;
       return baseTask({ status: EscrowTaskStatus.Released });
     },
     async verifyDispute(input) {
+      onChainStatus = EscrowTaskStatus.Disputed;
+      onChainEvidenceUri = input.evidenceUri;
+      onChainDisputeId = "42";
+      onChainDisputedBy = input.raisedBy;
       return baseTask({
         status: EscrowTaskStatus.Disputed,
         disputeId: "42",
@@ -89,14 +107,27 @@ export function installMocks(options?: {
       });
     },
     async readRuling() {
+      onChainStatus = EscrowTaskStatus.Released;
+      onChainDisputeId = "42";
+      onChainRuling = 1;
       return baseTask({
         status: EscrowTaskStatus.Released,
         disputeId: "42",
         ruling: 1,
       });
     },
+    async readTask() {
+      return baseTask({
+        status: onChainStatus,
+        evidenceUri: onChainEvidenceUri,
+        disputeId: onChainDisputeId,
+        ruling: onChainRuling,
+        disputedBy: onChainDisputedBy,
+      });
+    },
     async submitWorkIfConfigured() {
-      return null;
+      onChainStatus = EscrowTaskStatus.Submitted;
+      return TX;
     },
     ...options?.chain,
   };

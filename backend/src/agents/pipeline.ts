@@ -1,4 +1,5 @@
 import {
+  EscrowTaskStatus,
   SubtaskStatus,
   TaskStatus,
   type Deliverable,
@@ -101,22 +102,76 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
       ...item,
       verified: true,
     }));
+    const previewUri = `${getPublicBaseUrl()}/preview/${taskId}/`;
 
-    if (task.escrowAddress && task.onChainTaskId) {
+    task = taskStore.set({
+      ...updateSubtask(task, "testing_agent", SubtaskStatus.Completed, deliverable),
+      deliverables: verifiedDeliverables,
+      status: TaskStatus.Running,
+      metadataUri: previewUri,
+    });
+    reputationStore.adjust(selected, 2);
+
+    if (!task.escrowAddress || !task.onChainTaskId) {
+      recordMessage({
+        taskId,
+        fromAgent: "orchestrator",
+        toAgent: "client",
+        action: "submit_work_pending",
+        status: "pending",
+        summary:
+          "Deliverables passed Testing Agent verification, but the task is missing escrow funding data so on-chain submitWork cannot be confirmed. approveWork and raiseDispute would revert until submitWork lands.",
+      });
+      return task;
+    }
+
+    let submitError: string | undefined;
+    try {
       await chainVerifier.submitWorkIfConfigured({
         escrowAddress: task.escrowAddress,
         onChainTaskId: task.onChainTaskId,
-        deliverableUri: `${getPublicBaseUrl()}/preview/${taskId}/`,
+        deliverableUri: previewUri,
+      });
+    } catch (error) {
+      submitError = error instanceof Error ? error.message : String(error);
+    }
+
+    let onChainStatus: EscrowTaskStatus | undefined;
+    try {
+      const onChain = await chainVerifier.readTask(task.escrowAddress, task.onChainTaskId);
+      onChainStatus = onChain.status;
+    } catch (error) {
+      submitError = submitError || (error instanceof Error ? error.message : String(error));
+    }
+
+    const submittedOnChain =
+      onChainStatus === EscrowTaskStatus.Submitted ||
+      onChainStatus === EscrowTaskStatus.Disputed ||
+      onChainStatus === EscrowTaskStatus.Released ||
+      onChainStatus === EscrowTaskStatus.Refunded;
+
+    if (submittedOnChain) {
+      return taskStore.set({
+        ...task,
+        status: TaskStatus.Submitted,
+        metadataUri: previewUri,
       });
     }
 
-    reputationStore.adjust(selected, 2);
-    return taskStore.set({
-      ...updateSubtask(task, "testing_agent", SubtaskStatus.Completed, deliverable),
-      deliverables: verifiedDeliverables,
-      status: TaskStatus.Submitted,
-      metadataUri: `${getPublicBaseUrl()}/preview/${taskId}/`,
+    recordMessage({
+      taskId,
+      fromAgent: "orchestrator",
+      toAgent: "client",
+      action: "submit_work_pending",
+      status: "pending",
+      summary:
+        "Deliverables passed Testing Agent verification, but on-chain submitWork has not landed yet. approveWork and raiseDispute will revert until the agent wallet submits work on Arbitrum Sepolia.",
+      evidence: [
+        submitError ||
+          "AGENT_PRIVATE_KEY is missing or submitWork was not confirmed on-chain.",
+      ],
     });
+    return taskStore.get(taskId)!;
   } catch (error) {
     const current = taskStore.get(taskId);
     if (current) {
