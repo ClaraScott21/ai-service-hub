@@ -6,6 +6,7 @@ import { formatUsdcPrice } from "../../lib/format";
 import type { PaymentStep } from "../../lib/payment";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { ExplorerLink } from "../../components/ExplorerLink";
+import { Loading, Notice, PRIMARY_BUTTON } from "../../components/ui";
 
 const STEP_TEXT: Record<PaymentStep, string> = {
   checking: "Checking your wallet and any earlier payment…",
@@ -33,15 +34,15 @@ export function PaymentPanel({
   else if (wallet.address.toLowerCase() !== task.clientWallet.toLowerCase())
     blockedReason = "Connect the wallet that made this plan.";
   else if (!wallet.isCorrectChain) blockedReason = "Switch your wallet to Arbitrum Sepolia.";
-  else if (!isFinalListAccepted) blockedReason = "Accept the final list above to pay.";
+  else if (!isFinalListAccepted) blockedReason = "Confirm the final list above to pay.";
 
   return (
-    <div className="space-y-3 border-t border-slate-800 pt-4 text-sm">
-      <h4 className="font-medium">Payment</h4>
+    <div className="space-y-4 border-t border-slate-800 pt-5 text-sm">
+      <h4 className="font-semibold text-slate-100">Payment</h4>
       {isFunded ? (
-        <p className="text-emerald-300">
+        <Notice tone="success">
           Paid. The backend checked the payment on-chain. Escrow task #{task.onChainTaskId}.
-        </p>
+        </Notice>
       ) : (
         <p className="text-slate-400">
           When you pay, your USDC is locked in the escrow contract. It does not go to the agent yet.
@@ -66,22 +67,20 @@ export function PaymentPanel({
       </ul>
 
       {progress.step ? (
-        <p className="text-cyan-300" role="status">
-          {STEP_TEXT[progress.step]}
-        </p>
+        <Loading>{STEP_TEXT[progress.step]}</Loading>
       ) : null}
       {progress.error && !isFunded ? <ErrorMessage>{progress.error}</ErrorMessage> : null}
 
       {isSent && !progress.step ? (
-        <p className="text-amber-300">
+        <Notice tone="warning">
           A payment was sent, but the backend has not confirmed it yet. Checking again does not
           charge you twice.
-        </p>
+        </Notice>
       ) : null}
       {!isFunded ? (
         <button
           type="button"
-          className="rounded bg-cyan-500 px-4 py-2 font-medium text-slate-950 disabled:opacity-50"
+          className={`${PRIMARY_BUTTON} w-full sm:w-auto`}
           disabled={isPaying || (!isSent && blockedReason !== null)}
           onClick={() => pay(isFinalListAccepted)}
         >

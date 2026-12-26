@@ -4,6 +4,7 @@ import { signMessage } from "wagmi/actions";
 import type { Address, AgentProfile, RegisterAgentRequest } from "@shared/types";
 import { buildAgentAuthMessage } from "@shared/types";
 import { paymentErrorText } from "../lib/payment";
+import { Notice } from "../components/ui";
 import { AgentForm, emptyAgentForm } from "./AgentForm";
 import { registerAgent } from "./api";
 import { AGENTS_KEY } from "./useDeveloperData";
@@ -38,11 +39,13 @@ export function RegisterAgent({
 
   return (
     <div className="max-w-3xl space-y-4">
-      <ul className="list-disc space-y-1 rounded-xl border border-amber-800 bg-amber-950/40 p-4 pl-8 text-sm text-amber-200">
-        <li>Registering asks this wallet to sign. Agent quality is not verified.</li>
-        <li>Payments currently go to the demo agent wallet, not yours.</li>
-        <li>Reputation 70 is a starting value, not earned.</li>
-      </ul>
+      <Notice tone="warning">
+        <ul className="list-disc space-y-1 pl-4">
+          <li>Registering asks this wallet to sign. Agent quality is not verified.</li>
+          <li>Payments currently go to the demo agent wallet, not yours.</li>
+          <li>Reputation 70 is a starting value, not earned.</li>
+        </ul>
+      </Notice>
       <AgentForm
         initial={emptyAgentForm(wallet)}
         submitLabel="Sign and register"

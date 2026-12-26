@@ -12,6 +12,7 @@ import { DisputeForm } from "./DisputeForm";
 import { DisputeSummary } from "./DisputeSummary";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { ExplorerLink } from "../../components/ExplorerLink";
+import { Empty, Loading, Notice, SUCCESS_BUTTON } from "../../components/ui";
 
 /** Approve or dispute. The escrow, not the backend, decides which one is possible. */
 export function ReviewPanel({ task }: { task: TaskRecord }) {
@@ -21,13 +22,13 @@ export function ReviewPanel({ task }: { task: TaskRecord }) {
   const onChain = query.data;
 
   if (!task.onChainTaskId) {
-    return <p className="text-sm text-slate-400">This task is not paid yet.</p>;
+    return <Empty>This task is not paid yet.</Empty>;
   }
   const readError = query.error ? (
     <ErrorMessage>{`Could not read the escrow. ${paymentErrorText(query.error)}`}</ErrorMessage>
   ) : null;
   if (!onChain) {
-    return readError ?? <p className="text-sm text-slate-400">Reading the escrow…</p>;
+    return readError ?? <Loading>Reading the escrow…</Loading>;
   }
   if (hasDispute(onChain)) return <DisputeSummary task={task} onChain={onChain} />;
 
@@ -36,20 +37,20 @@ export function ReviewPanel({ task }: { task: TaskRecord }) {
     const claimTx = txHashOf("TimeoutClaimed");
     const txHash = approveTx ?? claimTx;
     return (
-      <div className="space-y-2 text-sm">
-        <p className="text-emerald-300">
+      <div className="space-y-3 text-sm">
+        <Notice tone="success">
           {claimTx
             ? "The review time ended, so the agent claimed the payment."
             : "The work was approved."}{" "}
           {formatUsdcPrice(onChain.amount)} was paid to the agent.
-        </p>
+        </Notice>
         {txHash ? (
           <p>
             Transaction: <ExplorerLink path={`tx/${txHash}`}>{txHash}</ExplorerLink>
           </p>
         ) : null}
         {task.status !== TaskStatus.Released ? (
-          <p className="text-amber-300">Waiting for the backend to save this…</p>
+          <Loading>Waiting for the backend to save this…</Loading>
         ) : null}
         {progress.step || progress.error ? <ActionStatus progress={progress} /> : null}
       </div>
@@ -58,11 +59,9 @@ export function ReviewPanel({ task }: { task: TaskRecord }) {
 
   if (onChain.status !== EscrowTaskStatus.Submitted || task.status !== TaskStatus.Submitted) {
     return (
-      <div className="space-y-2">
+      <div className="space-y-3">
         {readError}
-        <p className="text-sm text-slate-400">
-          You can approve or dispute after the agent wallet submits the work on-chain.
-        </p>
+        <Empty>You can approve or dispute after the agent wallet submits the work on-chain.</Empty>
       </div>
     );
   }
@@ -77,27 +76,27 @@ export function ReviewPanel({ task }: { task: TaskRecord }) {
   return (
     <div className="space-y-5">
       {readError}
-      <p className="text-sm text-amber-300">
+      <Notice tone="warning">
         Review before {new Date(onChain.reviewDeadline * 1000).toLocaleString()}. After that, the
         agent can claim the payment without your approval.
-      </p>
-      {blockedReason ? <p className="text-sm text-slate-300">{blockedReason}</p> : null}
+      </Notice>
+      {blockedReason ? <Notice tone="info">{blockedReason}</Notice> : null}
       <div className="grid gap-4 md:grid-cols-2">
-        <div className="space-y-3 rounded border border-slate-800 bg-slate-950 p-4">
-          <h4 className="font-medium">Approve the work</h4>
+        <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4 sm:p-5">
+          <h4 className="font-semibold text-slate-100">Approve the work</h4>
           <p className="text-sm text-slate-400">
             This pays {formatUsdcPrice(onChain.amount)} to the agent. You cannot undo it.
           </p>
           <button
             type="button"
-            className="rounded bg-emerald-400 px-4 py-2 text-sm font-medium text-slate-950 disabled:opacity-50"
+            className={`${SUCCESS_BUTTON} w-full sm:w-auto`}
             disabled={isDisabled}
             onClick={() => run(approveWork)}
           >
             Approve and pay
           </button>
         </div>
-        <div className="rounded border border-slate-800 bg-slate-950 p-4">
+        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 sm:p-5">
           <DisputeForm isDisabled={isDisabled} run={run} />
         </div>
       </div>

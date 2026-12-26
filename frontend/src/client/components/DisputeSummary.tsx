@@ -9,6 +9,7 @@ import { useEscrowTask } from "../hooks/useEscrowTask";
 import { useTaskAction } from "../hooks/useTaskAction";
 import { taskQueryKey } from "../hooks/useTask";
 import { confirmDispute } from "../lib/taskActions";
+import { Badge, LINK, Notice, PRIMARY_BUTTON } from "../../components/ui";
 import { ActionStatus } from "./ActionStatus";
 
 /** Dispute status and case link from the escrow, plus a way to finish the backend step. */
@@ -39,16 +40,16 @@ export function DisputeSummary({ task, onChain }: { task: TaskRecord; onChain: E
   }, [isOpen, onChain.disputeId, onChain.ruling, queryClient, ruledTx, task.id, task.status]);
 
   return (
-    <div className="space-y-3 text-sm">
-      <p className="text-base">
-        Dispute status:{" "}
-        <span className="font-semibold text-amber-300" role="status">
-          {isOpen ? "Open. Waiting for the Kleros ruling." : `Ruled. ${rulingText(onChain.ruling)}`}
+    <div className="space-y-4 text-sm">
+      <div className="flex flex-wrap items-center gap-3 text-base" role="status">
+        <Badge tone={isOpen ? "warning" : "neutral"}>{isOpen ? "Dispute open" : "Dispute ruled"}</Badge>
+        <span className="font-medium text-slate-100">
+          {isOpen ? "Waiting for the Kleros ruling." : rulingText(onChain.ruling)}
         </span>
-      </p>
+      </div>
       <p>
         <a
-          className="text-cyan-400 underline"
+          className={LINK}
           href={klerosCaseUrl(onChain.disputeId)}
           target="_blank"
           rel="noreferrer"
@@ -57,14 +58,14 @@ export function DisputeSummary({ task, onChain }: { task: TaskRecord; onChain: E
         </a>
       </p>
       {isOpen && !task.dispute ? (
-        <div className="space-y-2">
-          <p className="text-amber-300">
+        <div className="space-y-3">
+          <Notice tone="warning">
             The dispute is on the blockchain, but the backend has not saved it. Confirming again
             does not cost anything.
-          </p>
+          </Notice>
           <button
             type="button"
-            className="rounded bg-cyan-500 px-4 py-2 font-medium text-slate-950 disabled:opacity-50"
+            className={PRIMARY_BUTTON}
             disabled={isBusy}
             onClick={() => run(confirmDispute)}
           >

@@ -3,6 +3,7 @@ import type { TaskRecord } from "@shared/types";
 import { useCurrentTask } from "../context/CurrentTaskContext";
 import { useTask } from "../hooks/useTask";
 import { ErrorMessage } from "../../components/ErrorMessage";
+import { Empty, Loading } from "../../components/ui";
 
 /** Handles no task, loading and error, then shows the page for the current task. */
 export function CurrentTaskGate({ children }: { children: (task: TaskRecord) => ReactNode }) {
@@ -10,15 +11,11 @@ export function CurrentTaskGate({ children }: { children: (task: TaskRecord) => 
   const { data: task, error, isLoading } = useTask(taskId);
 
   if (!taskId) {
-    return (
-      <p className="rounded border border-dashed border-slate-700 p-6 text-slate-400">
-        No task yet. Plan a task on the Marketplace page first.
-      </p>
-    );
+    return <Empty>No task yet. Start with step 1, Create task.</Empty>;
   }
   return (
     <>
-      {isLoading ? <p className="text-sm text-slate-400">Loading task…</p> : null}
+      {isLoading ? <Loading>Loading task…</Loading> : null}
       {error ? (
         <ErrorMessage>
           {`${task ? "Could not update the task." : "Could not load the task."} ${error.message}`}

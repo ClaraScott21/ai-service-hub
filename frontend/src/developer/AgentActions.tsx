@@ -10,6 +10,7 @@ import type {
 } from "@shared/types";
 import { buildAgentAuthMessage } from "@shared/types";
 import { ErrorMessage } from "../components/ErrorMessage";
+import { DANGER_BUTTON } from "../components/ui";
 import { paymentErrorText } from "../lib/payment";
 import { AgentForm, agentFormValues } from "./AgentForm";
 import { deleteAgent, updateAgent } from "./api";
@@ -17,8 +18,6 @@ import { SECONDARY_BUTTON } from "./ui";
 import { AGENTS_KEY } from "./useDeveloperData";
 
 const CHANGE_KEY = ["changeAgent"];
-const DANGER_BUTTON =
-  "inline-block rounded-lg bg-rose-400 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-rose-300 disabled:opacity-50";
 
 /** Edit and delete for one of the connected wallet's own agents. Each one needs a signature. */
 export function AgentActions({

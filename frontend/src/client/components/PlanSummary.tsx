@@ -1,7 +1,9 @@
 import type { AgentProfile, TaskRecord } from "@shared/types";
 import { useIsPaying } from "../hooks/usePayment";
 import { formatUsdcPrice } from "../../lib/format";
+import { Badge, CARD, H3, Notice, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../../components/ui";
 import { PaymentPanel } from "./PaymentPanel";
+import { TaskStatusBadge } from "./TaskStatusBadge";
 
 /** Shows a plan exactly as the backend returned it. */
 export function PlanSummary({
@@ -23,16 +25,14 @@ export function PlanSummary({
     !!connectedAddress && connectedAddress.toLowerCase() !== task.clientWallet.toLowerCase();
 
   return (
-    <section className="space-y-5 rounded border border-cyan-800 bg-slate-950 p-5">
+    <section id="pay" className={`${CARD} scroll-mt-4 space-y-6`}>
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h3 className="text-lg font-semibold">Your plan</h3>
-          <p className="text-xs text-slate-400 break-all">
-            {task.id} · Status: {task.status.replace(/_/g, " ")}
-          </p>
+        <div className="space-y-2">
+          <h3 className={H3}>{task.fundTxHash ? "Your plan" : "Check your plan and pay"}</h3>
+          <TaskStatusBadge status={task.status} />
         </div>
-        <div className="text-right">
-          <p className="text-2xl font-semibold text-cyan-400">
+        <div className="sm:text-right">
+          <p className="text-2xl font-semibold text-cyan-300">
             {task.quotedPriceUsdc ? formatUsdcPrice(task.quotedPriceUsdc) : "No price returned"}
           </p>
           <p className="text-xs text-slate-400">Your budget: {formatUsdcPrice(task.budgetUsdc)}</p>
@@ -40,22 +40,22 @@ export function PlanSummary({
       </div>
 
       <div>
-        <h4 className="text-sm font-medium">Task</h4>
+        <h4 className="text-sm font-semibold text-slate-100">Task</h4>
         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-300">
           {task.description}
         </p>
       </div>
 
       <div>
-        <h4 className="text-sm font-medium">Who does what</h4>
+        <h4 className="text-sm font-semibold text-slate-100">Who does what</h4>
         <ul className="mt-2 space-y-2">
           {task.selectedAgents.map((agentId) => {
             const agent = agents.find((item) => item.id === agentId);
             const subtasks = task.subtasks.filter((item) => item.assignedAgent === agentId);
             return (
-              <li key={agentId} className="rounded border border-slate-800 p-3 text-sm">
+              <li key={agentId} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-sm">
                 <div className="flex justify-between gap-3">
-                  <span className="font-medium">{agent?.name ?? agentId}</span>
+                  <span className="min-w-0 break-words font-medium">{agent?.name ?? agentId}</span>
                   {agent ? (
                     <span className="whitespace-nowrap text-slate-300">
                       {formatUsdcPrice(agent.priceUsdc)}
@@ -78,33 +78,54 @@ export function PlanSummary({
       </div>
 
       <div>
-        <h4 className="text-sm font-medium">Final acceptance criteria</h4>
-        <p className="mt-1 text-xs text-amber-300">
-          Read this again. The Orchestrator can add items to your list. This final list is the one
-          used to judge the work.
-        </p>
-        <p className="mt-2 whitespace-pre-wrap break-words rounded bg-slate-900 p-3 text-sm text-slate-300">
+        <h4 className="text-sm font-semibold text-slate-100">Final acceptance criteria</h4>
+        <div className="mt-2">
+          <Notice tone="warning">
+            Read this again. The Orchestrator can add items to your list. This final list is the one
+            used to judge the work.
+          </Notice>
+        </div>
+        <p className="mt-3 whitespace-pre-wrap break-words rounded-lg bg-slate-950/60 p-4 text-sm text-slate-300">
           {task.acceptanceCriteria}
         </p>
         {!task.fundTxHash ? (
-          <label className="mt-3 flex items-start gap-3 text-sm">
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={isFinalListAccepted}
-              disabled={isPaying}
-              onChange={(event) => onFinalListAcceptedChange(event.target.checked)}
-            />
-            I accept this final list. My work will be judged by it.
-          </label>
+          <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+            {isFinalListAccepted ? (
+              <>
+                <Badge tone="success">✓ You confirmed this list</Badge>
+                <button
+                  type="button"
+                  className={SECONDARY_BUTTON}
+                  disabled={isPaying}
+                  onClick={() => onFinalListAcceptedChange(false)}
+                >
+                  Undo
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={PRIMARY_BUTTON}
+                  disabled={isPaying}
+                  onClick={() => onFinalListAcceptedChange(true)}
+                >
+                  Confirm
+                </button>
+                <p className="text-sm text-slate-300">
+                  I accept this final list. My work will be judged by it.
+                </p>
+              </>
+            )}
+          </div>
         ) : null}
       </div>
 
       {isOtherWallet ? (
-        <p className="text-sm text-amber-300">
+        <Notice tone="warning">
           This plan belongs to another wallet ({task.clientWallet.slice(0, 6)}…
           {task.clientWallet.slice(-4)}). Connect that wallet, or make a new plan.
-        </p>
+        </Notice>
       ) : null}
       <PaymentPanel key={task.id} task={task} isFinalListAccepted={isFinalListAccepted} />
     </section>

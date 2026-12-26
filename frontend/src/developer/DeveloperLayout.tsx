@@ -13,29 +13,29 @@ export function DeveloperLayout({
   return (
     <div className="min-h-screen">
       <header className="border-b border-slate-800 bg-slate-950/60">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
           <div>
-            <p className="text-xs uppercase tracking-widest text-violet-300">AgentTrust</p>
+            <p className="text-xs uppercase tracking-widest text-cyan-300">AgentTrust</p>
             <h1 className="text-xl font-semibold">Developer Portal</h1>
           </div>
           <WalletControls />
         </div>
       </header>
-      <div className="mx-auto max-w-7xl gap-8 px-4 py-6 sm:px-6 md:flex">
+      <div className="mx-auto max-w-6xl gap-8 px-4 py-6 sm:px-6 md:flex">
         {activeTab ? (
           <nav
             aria-label="Developer portal"
-            className="mb-6 flex flex-wrap gap-1 md:mb-0 md:w-48 md:shrink-0 md:flex-col"
+            className="mb-6 flex flex-wrap gap-1 border-b border-slate-800 pb-3 md:mb-0 md:border-0 md:pb-0 md:w-48 md:shrink-0 md:flex-col"
           >
             {TABS.map((tab) => (
               <a
                 key={tab.id}
                 href={`#${tab.id}`}
                 aria-current={tab.id === activeTab ? "page" : undefined}
-                className={`whitespace-nowrap rounded-lg px-3 py-2 text-sm ${
+                className={`whitespace-nowrap rounded-lg px-3 py-2.5 text-sm ${
                   tab.id === activeTab
-                    ? "bg-violet-400 font-medium text-slate-950"
-                    : "text-slate-300 hover:bg-slate-800"
+                    ? "bg-slate-800 font-medium text-slate-50"
+                    : "text-slate-300 hover:bg-slate-900"
                 }`}
               >
                 {tab.label}

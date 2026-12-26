@@ -3,16 +3,22 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { Address } from "@shared/types";
 import { CHAIN_CONFIG, EscrowTaskStatus } from "@shared/types";
 import { ErrorMessage } from "../components/ErrorMessage";
+import {
+  Badge,
+  CARD,
+  Empty,
+  LINK,
+  Loading,
+  Notice,
+  PageHeader,
+  SECONDARY_BUTTON,
+  type Tone,
+} from "../components/ui";
 import { sameAddress } from "../lib/escrowTask";
 import { paymentErrorText } from "../lib/payment";
 import type { DeveloperData } from "./useDeveloperData";
 
-export const CARD = "rounded-xl border border-slate-800 bg-slate-900/60 p-5";
-export const LINK = "text-violet-300 underline-offset-2 hover:underline";
-export const PRIMARY_BUTTON =
-  "inline-block rounded-lg bg-violet-400 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-violet-300 disabled:opacity-50";
-export const SECONDARY_BUTTON =
-  "inline-block rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800 disabled:opacity-50";
+export { CARD, Empty, LINK, PageHeader, SECONDARY_BUTTON };
 
 export const STATUS_TEXT: Record<EscrowTaskStatus, string> = {
   [EscrowTaskStatus.None]: "None",
@@ -23,42 +29,20 @@ export const STATUS_TEXT: Record<EscrowTaskStatus, string> = {
   [EscrowTaskStatus.Refunded]: "Refunded",
 };
 
-const STATUS_COLOR: Record<EscrowTaskStatus, string> = {
-  [EscrowTaskStatus.None]: "bg-slate-800 text-slate-300",
-  [EscrowTaskStatus.Funded]: "bg-sky-950 text-sky-300",
-  [EscrowTaskStatus.Submitted]: "bg-violet-950 text-violet-300",
-  [EscrowTaskStatus.Disputed]: "bg-amber-950 text-amber-300",
-  [EscrowTaskStatus.Released]: "bg-emerald-950 text-emerald-300",
-  [EscrowTaskStatus.Refunded]: "bg-rose-950 text-rose-300",
+const STATUS_TONE: Record<EscrowTaskStatus, Tone> = {
+  [EscrowTaskStatus.None]: "neutral",
+  [EscrowTaskStatus.Funded]: "info",
+  [EscrowTaskStatus.Submitted]: "review",
+  [EscrowTaskStatus.Disputed]: "warning",
+  [EscrowTaskStatus.Released]: "success",
+  [EscrowTaskStatus.Refunded]: "neutral",
 };
 
 export function StatusBadge({ status }: { status: EscrowTaskStatus }) {
   return (
-    <span
-      className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${STATUS_COLOR[status] ?? STATUS_COLOR[EscrowTaskStatus.None]}`}
-    >
+    <Badge tone={STATUS_TONE[status] ?? "neutral"}>
       {STATUS_TEXT[status] ?? `Unknown (${status})`}
-    </span>
-  );
-}
-
-export function PageHeader({
-  title,
-  subtitle,
-  action,
-}: {
-  title: string;
-  subtitle?: string;
-  action?: ReactNode;
-}) {
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0">
-        <h2 className="break-words text-2xl font-semibold">{title}</h2>
-        {subtitle ? <p className="mt-1 text-sm text-slate-400">{subtitle}</p> : null}
-      </div>
-      {action}
-    </div>
+    </Badge>
   );
 }
 
@@ -72,21 +56,13 @@ export function Stat({ label, value, hint }: { label: string; value: string; hin
   );
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return (
-    <div className="rounded-xl border border-dashed border-slate-700 p-8 text-center text-sm text-slate-400">
-      {children}
-    </div>
-  );
-}
-
 export function PaymentWarning({ wallet }: { wallet: Address }) {
   return (
-    <p className="rounded-xl border border-amber-800 bg-amber-950/40 px-4 py-3 text-sm text-amber-200">
+    <Notice tone="warning">
       {sameAddress(wallet, CHAIN_CONFIG.demoWallets.agent)
         ? "This is the demo agent wallet. Payments for all agents currently go here."
         : "Payments currently go to the demo agent wallet, not yours."}
-    </p>
+    </Notice>
   );
 }
 
@@ -120,8 +96,8 @@ export function QueryState({
       ) : null}
       {hasData ? children : null}
       {!hasData && !query.error ? (
-        <div className={`${CARD} animate-pulse text-sm text-slate-400`} role="status">
-          Loading {name}…
+        <div className={CARD}>
+          <Loading>Loading {name}…</Loading>
         </div>
       ) : null}
     </>
@@ -138,11 +114,7 @@ export function JobsNote({ data }: { data: DeveloperData }) {
     );
   }
   if (data.isLoadingAgentJobs || data.isLoadingRecords) {
-    return (
-      <p className="text-xs text-slate-400" role="status">
-        Loading agent details…
-      </p>
-    );
+    return <Loading>Loading agent details…</Loading>;
   }
   const unknown = data.jobs.filter((job) => !job.agents).length;
   if (unknown === 0) return null;

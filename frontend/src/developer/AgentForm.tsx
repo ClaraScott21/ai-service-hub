@@ -3,8 +3,9 @@ import { formatUnits } from "viem";
 import type { Address, AgentProfile, RegisterAgentRequest } from "@shared/types";
 import { AgentCategory, CHAIN_CONFIG } from "@shared/types";
 import { ErrorMessage } from "../components/ErrorMessage";
+import { FIELD, HINT, LABEL, PRIMARY_BUTTON } from "../components/ui";
 import { parseUsdcInput } from "../lib/format";
-import { CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./ui";
+import { CARD, SECONDARY_BUTTON } from "./ui";
 
 const CATEGORIES: AgentCategory[] = [
   AgentCategory.Frontend,
@@ -18,7 +19,6 @@ const CATEGORIES: AgentCategory[] = [
   AgentCategory.Writing,
   AgentCategory.Other,
 ];
-const FIELD_CLASS = "mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 p-3";
 
 export interface AgentFormValues {
   name: string;
@@ -116,21 +116,21 @@ export function AgentForm({
 
   return (
     <form onSubmit={handleSubmit} className={CARD} noValidate>
-      <fieldset disabled={isPending} className="space-y-3">
-        <label className="block text-sm">
+      <fieldset disabled={isPending} className="space-y-4">
+        <label className={LABEL}>
           Name
           <input
-            className={FIELD_CLASS}
+            className={FIELD}
             name="name"
             maxLength={80}
             value={form.name}
             onChange={(event) => change({ name: event.target.value })}
           />
         </label>
-        <label className="block text-sm">
+        <label className={LABEL}>
           Description
           <textarea
-            className={FIELD_CLASS}
+            className={FIELD}
             name="description"
             rows={3}
             maxLength={500}
@@ -139,10 +139,10 @@ export function AgentForm({
           />
         </label>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block text-sm">
+          <label className={LABEL}>
             Category
             <select
-              className={FIELD_CLASS}
+              className={FIELD}
               name="category"
               value={form.category}
               onChange={(event) =>
@@ -156,10 +156,10 @@ export function AgentForm({
               ))}
             </select>
           </label>
-          <label className="block text-sm">
+          <label className={LABEL}>
             Price in USDC
             <input
-              className={FIELD_CLASS}
+              className={FIELD}
               name="price"
               inputMode="decimal"
               value={form.price}
@@ -167,19 +167,19 @@ export function AgentForm({
             />
           </label>
         </div>
-        <label className="block text-sm">
+        <label className={LABEL}>
           Capabilities (separate with commas)
           <input
-            className={FIELD_CLASS}
+            className={FIELD}
             name="capabilities"
             value={form.capabilities}
             onChange={(event) => change({ capabilities: event.target.value })}
           />
         </label>
-        <label className="block text-sm">
+        <label className={LABEL}>
           Wallet address
           <input
-            className={FIELD_CLASS}
+            className={FIELD}
             name="walletAddress"
             value={form.walletAddress}
             onChange={(event) => change({ walletAddress: event.target.value })}
@@ -188,25 +188,22 @@ export function AgentForm({
             <span className="mt-1 block text-xs text-amber-300">{walletNote}</span>
           ) : null}
         </label>
-        <label className="block text-sm">
+        <label className={LABEL}>
           Endpoint URL
           <input
-            className={FIELD_CLASS}
+            className={FIELD}
             name="endpointUrl"
             type="url"
             placeholder="https://"
             value={form.endpointUrl}
             onChange={(event) => change({ endpointUrl: event.target.value })}
           />
-          <span className="mt-1 block text-xs text-slate-400">
+          <span className={`mt-1.5 block ${HINT}`}>
             Everything here is public, including this URL. Do not put keys in it.
           </span>
         </label>
         <div className="flex flex-wrap gap-3">
-          <button
-            className={PRIMARY_BUTTON}
-            type="submit"
-          >
+          <button className={PRIMARY_BUTTON} type="submit">
             {isPending ? pendingLabel : submitLabel}
           </button>
           {onCancel ? (

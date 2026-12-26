@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { TaskRecord } from "@shared/types";
 import { API_BASE } from "../../api/client";
 import { ErrorMessage } from "../../components/ErrorMessage";
+import { Empty, LINK, Loading } from "../../components/ui";
 import { readTaskAccessToken } from "../../lib/taskAccess";
 
 function previewDeliverableOf(task: TaskRecord) {
@@ -46,13 +47,9 @@ export function StorePreview({ task }: { task: TaskRecord }) {
   });
 
   if (!url) {
-    return (
-      <p className="rounded border border-dashed border-slate-700 p-6 text-sm text-slate-400">
-        No verified deliverable to preview yet.
-      </p>
-    );
+    return <Empty>No verified deliverable to preview yet.</Empty>;
   }
-  if (check.isPending) return <p className="text-sm text-slate-400">Loading the deliverable…</p>;
+  if (check.isPending) return <Loading>Loading the deliverable…</Loading>;
   if (check.error) {
     return <ErrorMessage>{`Could not load the preview. ${check.error.message}`}</ErrorMessage>;
   }
@@ -66,11 +63,11 @@ export function StorePreview({ task }: { task: TaskRecord }) {
         title="Delivered work"
         src={url.href}
         sandbox={`allow-scripts allow-forms${isSameOrigin ? "" : " allow-same-origin"}`}
-        className="h-[600px] w-full rounded border border-slate-700 bg-white"
+        className="h-[70vh] max-h-[600px] w-full rounded-xl border border-slate-700 bg-white"
       />
       <p className="text-sm text-slate-400">
         <a
-          className="text-cyan-400 underline"
+          className={LINK}
           href={url.href}
           target="_blank"
           rel="noopener noreferrer"

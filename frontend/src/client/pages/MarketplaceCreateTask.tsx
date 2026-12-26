@@ -1,12 +1,25 @@
-import { FormEvent, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useConfig } from "wagmi";
 import { signMessage } from "wagmi/actions";
 import { buildClientPlanMessage, type PlanTaskRequest } from "@shared/types";
 import { api, ApiRequestError } from "../../api/client";
 import { AgentCard } from "../components/AgentCard";
-import { ClarifyQuestionsPanel } from "../components/ClarifyQuestionsPanel";
+import { AppMessage, Bubble, Composer, UserMessage } from "../components/Chat";
 import { ErrorMessage } from "../../components/ErrorMessage";
+import {
+  CARD,
+  Empty,
+  FIELD,
+  H3,
+  HINT,
+  LABEL,
+  Loading,
+  Notice,
+  PageHeader,
+  PRIMARY_BUTTON,
+  SECONDARY_BUTTON,
+} from "../../components/ui";
 import { PlanSummary } from "../components/PlanSummary";
 import { useCurrentTask } from "../context/CurrentTaskContext";
 import { useAgents } from "../hooks/useAgents";
@@ -15,11 +28,12 @@ import { taskQueryKey, useTask } from "../hooks/useTask";
 import { useWallet } from "../../hooks/useWallet";
 import { formatUsdcPrice, parseUsdcInput } from "../../lib/format";
 import { clarifyTask, type ClarifyAnswers, type ClarifyQuestion } from "../lib/clarifyApi";
-import { applyClarifications } from "../lib/promptClarifier";
+import { applyClarifications, composeClarifyAnswer } from "../lib/promptClarifier";
 
-const FIELD_CLASS =
-  "mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950/80 p-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30";
 const BUDGET_PRESETS = ["0.1", "1"];
+const EXAMPLE =
+  "Build me an online shoe store with product listings, a shopping cart, and checkout.";
+const BUDGET_ERROR = "Enter a budget above 0, with up to 6 decimals. Example: 0.1 or 1";
 
 function planErrorText(error: Error): string {
   if (error instanceof ApiRequestError && error.code === "BUDGET_TOO_LOW") {
@@ -32,10 +46,19 @@ function planErrorText(error: Error): string {
   return error instanceof ApiRequestError ? `${error.message} (${error.code})` : error.message;
 }
 
-function promptKey(description: string, criteria: string): string {
-  return `${description.trim()}\n---\n${criteria.trim()}`;
+/** The line that an answer adds to the acceptance criteria. Empty for a skipped question. */
+function criterionOf(question: ClarifyQuestion, answer: string): string {
+  return applyClarifications("", "", { [question.id]: answer }, [question]).acceptanceCriteria;
 }
 
+function withoutLines(text: string, lines: string[]): string {
+  return text
+    .split("\n")
+    .filter((line) => !line.trim() || !lines.includes(line.trim()))
+    .join("\n");
+}
+
+/** Plan and pay for a task in a chat. The chat steps come from what is already answered. */
 export function MarketplaceCreateTask() {
   const queryClient = useQueryClient();
   const wallet = useWallet();
@@ -45,26 +68,29 @@ export function MarketplaceCreateTask() {
   const isPaying = useIsPaying();
   const currentTask = useTask(taskId);
 
-  const [description, setDescription] = useState(
-    "Build me an online shoe store with product listings, a shopping cart, and checkout."
-  );
-  const [budget, setBudget] = useState("");
+  /** What is in the message box now. */
+  const [input, setInput] = useState("");
+  const [description, setDescription] = useState<string | null>(null);
+  const [isCheckingClarity, setIsCheckingClarity] = useState(false);
+  const [clarifyFailed, setClarifyFailed] = useState(false);
+  const [questions, setQuestions] = useState<ClarifyQuestion[]>([]);
+  /** A missing ID is not answered yet. An empty answer is a skipped question. */
+  const [answers, setAnswers] = useState<ClarifyAnswers>({});
+  const [selected, setSelected] = useState<string[]>([]);
+  const [budget, setBudget] = useState<string | null>(null);
   const [criteria, setCriteria] = useState("");
   const [isConfirmed, setIsConfirmed] = useState(false);
-  // Remembers which plan was accepted, so a new plan always starts unticked.
+  const [formError, setFormError] = useState<string | null>(null);
+  /** The task that this chat planned. */
+  const [plannedId, setPlannedId] = useState<string | null>(null);
+  const [isNewChat, setIsNewChat] = useState(false);
+  // Remembers which plan was accepted, so a new plan always starts unconfirmed.
   // The payment step checks isFinalListAccepted before any wallet request.
   const [acceptedPlan, setAcceptedPlan] = useState<string | null>(null);
   const currentPlan = currentTask.data
     ? `${currentTask.data.id}:${currentTask.data.acceptanceCriteria}`
     : null;
   const isFinalListAccepted = currentPlan !== null && acceptedPlan === currentPlan;
-  const [formError, setFormError] = useState<string | null>(null);
-  const [showClarify, setShowClarify] = useState(false);
-  const [clarifyHandledKey, setClarifyHandledKey] = useState<string | null>(null);
-  const [clarifyAnswers, setClarifyAnswers] = useState<ClarifyAnswers>({});
-  const [clarifyQuestions, setClarifyQuestions] = useState<ClarifyQuestion[]>([]);
-  const [isCheckingClarity, setIsCheckingClarity] = useState(false);
-  const [clarityNote, setClarityNote] = useState<string | null>(null);
 
   const plan = useMutation({
     mutationFn: async (request: Omit<PlanTaskRequest, "signature" | "timestamp">) => {
@@ -78,314 +104,510 @@ export function MarketplaceCreateTask() {
     onSuccess: ({ task }) => {
       queryClient.setQueryData(taskQueryKey(task.id), task);
       setTaskId(task.id);
+      setPlannedId(task.id);
+      setIsNewChat(false);
     },
   });
 
   const allAgentsPrice = agents.data
     ?.reduce((total, agent) => total + BigInt(agent.priceUsdc), 0n)
     .toString();
-
   const isBusy = plan.isPending || isPaying || isCheckingClarity;
 
-  function resetClarifyIfPromptChanged(nextDescription: string, nextCriteria: string) {
-    const nextKey = promptKey(nextDescription, nextCriteria);
-    if (clarifyHandledKey && clarifyHandledKey !== nextKey) {
-      setClarifyHandledKey(null);
-    }
-    if (showClarify) {
-      setShowClarify(false);
-      setClarifyAnswers({});
-      setClarifyQuestions([]);
-    }
-    setClarityNote(null);
+  const isPlanned = taskId !== null && plannedId === taskId;
+  const isChatOpen = taskId === null || isNewChat || isPlanned;
+  const answered = questions.filter((question) => answers[question.id] !== undefined);
+  const question = questions.find((item) => answers[item.id] === undefined);
+  const step = isPlanned
+    ? "planned"
+    : description === null
+      ? "describe"
+      : isCheckingClarity
+        ? "checking"
+        : question
+          ? "question"
+          : budget === null
+            ? "budget"
+            : "criteria";
+
+  const endRef = useRef<HTMLDivElement>(null);
+  const position = `${isChatOpen}:${step}:${question?.id ?? ""}`;
+  const lastPosition = useRef(position);
+  useEffect(() => {
+    if (lastPosition.current === position) return;
+    lastPosition.current = position;
+    // Shows the newest message. A finished plan is long, so it starts at its top.
+    if (step === "planned") document.getElementById("pay")?.scrollIntoView({ block: "start" });
+    else endRef.current?.scrollIntoView({ block: "nearest" });
+  }, [position, step]);
+
+  function resetChat() {
+    plan.reset();
+    setInput("");
+    setDescription(null);
+    setClarifyFailed(false);
+    setQuestions([]);
+    setAnswers({});
+    setSelected([]);
+    setBudget(null);
+    setCriteria("");
+    setIsConfirmed(false);
+    setFormError(null);
+    setPlannedId(null);
   }
 
-  function submitPlan(nextDescription: string, nextCriteria: string, confirmed: boolean) {
-    const budgetUsdc = parseUsdcInput(budget);
-    if (!wallet.address) return setFormError("Connect your wallet first.");
-    if (!nextDescription.trim()) return setFormError("Describe your task.");
-    if (!budgetUsdc) {
-      return setFormError("Enter a budget above 0, with up to 6 decimals. Example: 0.1 or 1");
+  async function sendDescription(text: string) {
+    if (isBusy || !text) return;
+    setDescription(text);
+    setInput("");
+    setClarifyFailed(false);
+    setIsCheckingClarity(true);
+    try {
+      const result = await clarifyTask({
+        description: text,
+        acceptanceCriteria: criteria.trim() || undefined,
+      });
+      // The backend can repeat an ID, so each question gets its own.
+      setQuestions(
+        result.needsClarification
+          ? result.questions.map((item, index) => ({ ...item, id: `q${index + 1}` }))
+          : []
+      );
+    } catch {
+      // Clarify is optional. A missing LLM, network error, or 503 should not block planning.
+      setClarifyFailed(true);
+    } finally {
+      setIsCheckingClarity(false);
     }
-    if (!nextCriteria.trim()) return setFormError("Add at least one acceptance criterion.");
-    if (!confirmed) return setFormError("Tick the box to confirm how the work will be judged.");
+  }
+
+  function changeDescription() {
+    // Lines from old answers go away. Lines that the client typed stay.
+    setCriteria(
+      withoutLines(
+        criteria,
+        answered.map((item) => criterionOf(item, answers[item.id]))
+      )
+    );
+    setIsConfirmed(false);
+    setQuestions([]);
+    setAnswers({});
+    setSelected([]);
+    setInput(description ?? "");
+    setDescription(null);
+    clearErrors();
+  }
+
+  function answer(item: ClarifyQuestion, text: string) {
+    const line = criterionOf(item, text);
+    if (line) {
+      setCriteria([criteria.trimEnd(), line].filter(Boolean).join("\n"));
+      // The client must confirm the list again after it changes.
+      setIsConfirmed(false);
+    }
+    setAnswers({ ...answers, [item.id]: text });
+    setSelected([]);
+    setInput("");
+  }
+
+  function changeAnswer(item: ClarifyQuestion) {
+    const { [item.id]: old, ...rest } = answers;
+    setCriteria(withoutLines(criteria, [criterionOf(item, old)]));
+    setIsConfirmed(false);
+    setAnswers(rest);
+    setSelected([]);
+    setInput("");
+    clearErrors();
+  }
+
+  function skipQuestions() {
+    setAnswers({ ...Object.fromEntries(questions.map((item) => [item.id, ""])), ...answers });
+    setSelected([]);
+    setInput("");
+  }
+
+  function sendBudget(text: string) {
+    if (!parseUsdcInput(text)) return setFormError(BUDGET_ERROR);
+    setFormError(null);
+    setBudget(text.trim());
+    setInput("");
+  }
+
+  function changeBudget() {
+    setInput(budget ?? "");
+    setBudget(null);
+    clearErrors();
+  }
+
+  function clearErrors() {
+    plan.reset();
+    setFormError(null);
+  }
+
+  function submitPlan() {
+    if (isBusy) return;
+    clearErrors();
+    const budgetUsdc = parseUsdcInput(budget ?? "");
+    if (!wallet.address) return setFormError("Connect your wallet first.");
+    if (!description) return setFormError("Describe your task.");
+    if (!budgetUsdc) return setFormError(BUDGET_ERROR);
+    if (!criteria.trim()) return setFormError("Add at least one acceptance criterion.");
+    if (!isConfirmed) return setFormError("Tick the box to confirm how the work will be judged.");
 
     plan.mutate({
       clientWallet: wallet.address,
-      description: nextDescription.trim(),
+      description: applyClarifications(description, "", answers, questions).description,
       budgetUsdc,
-      acceptanceCriteria: nextCriteria.trim(),
+      acceptanceCriteria: criteria.trim(),
     });
   }
 
-  async function fetchClarifyingQuestions(): Promise<ClarifyQuestion[] | null> {
-    try {
-      const result = await clarifyTask({
-        description: description.trim(),
-        acceptanceCriteria: criteria.trim() || undefined,
-      });
-      if (!result.needsClarification || result.questions.length === 0) return [];
-      return result.questions;
-    } catch {
-      // Clarify is optional. A missing LLM, network error, or 503 should not block planning.
-      return null;
-    }
-  }
-
-  async function maybeAskClarifyingQuestions(): Promise<boolean> {
-    const key = promptKey(description, criteria);
-    if (clarifyHandledKey === key) return false;
-
-    setIsCheckingClarity(true);
-    setClarityNote(null);
-    try {
-      const questions = await fetchClarifyingQuestions();
-      if (questions && questions.length > 0) {
-        setClarifyQuestions(questions);
-        setClarifyAnswers({});
-        setShowClarify(true);
-        return true;
-      }
-      return false;
-    } finally {
-      setIsCheckingClarity(false);
-    }
-  }
-
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (isBusy) return;
-    plan.reset();
-    setFormError(null);
-
-    if (!description.trim()) return setFormError("Describe your task.");
-    if (await maybeAskClarifyingQuestions()) return;
-
-    submitPlan(description, criteria, isConfirmed);
-  }
-
-  function onApplyClarifications() {
-    if (isBusy) return;
-    plan.reset();
-    setFormError(null);
-
-    const enriched = applyClarifications(description, criteria, clarifyAnswers, clarifyQuestions);
-    setDescription(enriched.description);
-    setCriteria(enriched.acceptanceCriteria);
-    setClarifyHandledKey(promptKey(enriched.description, enriched.acceptanceCriteria));
-    setShowClarify(false);
-    setClarifyQuestions([]);
-    submitPlan(enriched.description, enriched.acceptanceCriteria, isConfirmed);
-  }
-
-  function onSkipClarifications() {
-    if (isBusy) return;
-    plan.reset();
-    setFormError(null);
-    setClarifyHandledKey(promptKey(description, criteria));
-    setShowClarify(false);
-    setClarifyQuestions([]);
-    submitPlan(description, criteria, isConfirmed);
-  }
-
-  async function onCheckPromptClarity() {
-    if (isBusy) return;
-    if (!description.trim()) return setFormError("Describe your task.");
-    setFormError(null);
-    setClarityNote(null);
-    setIsCheckingClarity(true);
-    try {
-      const questions = await fetchClarifyingQuestions();
-      if (questions && questions.length > 0) {
-        setClarifyQuestions(questions);
-        setClarifyAnswers({});
-        setShowClarify(true);
-        return;
-      }
-      setShowClarify(false);
-      setClarifyQuestions([]);
-      setClarityNote(
-        questions === null
-          ? "Could not check prompt clarity right now. You can still plan the task."
-          : "This prompt looks clear enough to plan."
-      );
-    } finally {
-      setIsCheckingClarity(false);
-    }
-  }
-
+  const isBudgetTooLow =
+    plan.error instanceof ApiRequestError && plan.error.code === "BUDGET_TOO_LOW";
   const errorText = formError ?? (plan.error ? planErrorText(plan.error) : null);
+  const canChange = !isPlanned && !isBusy;
+
+  const planCard = currentTask.data ? (
+    <AppMessage>
+      <Bubble>
+        {currentTask.data.fundTxHash
+          ? "This is your current task. It is paid."
+          : "Here is your plan. Check the list and press Confirm. Then you can pay."}
+      </Bubble>
+      <PlanSummary
+        task={currentTask.data}
+        agents={agents.data ?? []}
+        connectedAddress={wallet.address}
+        isFinalListAccepted={isFinalListAccepted}
+        onFinalListAcceptedChange={(accepted) => setAcceptedPlan(accepted ? currentPlan : null)}
+      />
+    </AppMessage>
+  ) : null;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-8">
-      <section className="space-y-3">
-        <h2 className="text-xl font-semibold">Marketplace</h2>
-        {agents.isPending ? <p className="text-sm text-slate-400">Loading agents…</p> : null}
-        {agents.error ? <ErrorMessage>{agents.error.message}</ErrorMessage> : null}
-        {agents.data?.length === 0 ? (
-          <p className="text-sm text-slate-400">The backend returned no agents.</p>
-        ) : null}
-        <div className="grid gap-3 md:grid-cols-2">
-          {agents.data?.map((agent) => <AgentCard key={agent.id} agent={agent} />)}
-        </div>
-      </section>
+    <div className="space-y-6">
+      <PageHeader title="Create a task" subtitle="Answer a few questions, check the plan, then pay." />
 
-      <form
-        onSubmit={onSubmit}
-        className="min-w-0 max-w-2xl space-y-5 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-6 shadow-xl"
-        noValidate
-      >
-        <div>
-          <p className="text-xs font-medium uppercase tracking-widest text-cyan-400">New request</p>
-          <h3 className="mt-1 text-xl font-semibold text-slate-50">Create a task</h3>
-          <p className="mt-1 text-sm text-slate-400">
-            Describe the work, set a USDC budget, and list the pass/fail checks.
-          </p>
-        </div>
-        <fieldset disabled={isBusy} className="min-w-0 space-y-5 disabled:opacity-60">
-          <label className="block text-sm font-medium text-slate-200" htmlFor="task-description">
-            Task
-            <textarea
-              id="task-description"
-              className={FIELD_CLASS}
-              rows={3}
-              value={description}
-              onChange={(event) => {
-                const next = event.target.value;
-                setDescription(next);
-                resetClarifyIfPromptChanged(next, criteria);
-              }}
-            />
-          </label>
-          <div>
-            <label className="block text-sm font-medium text-slate-200" htmlFor="task-budget">
-              Budget (USDC)
-            </label>
-            <div className="mt-1.5 flex flex-col gap-2 sm:flex-row sm:items-center">
-              <input
-                id="task-budget"
-                className={`${FIELD_CLASS} mt-0 sm:flex-1`}
-                inputMode="decimal"
-                placeholder="Example: 0.1"
-                value={budget}
-                onChange={(event) => setBudget(event.target.value)}
-              />
-              <div className="flex flex-wrap gap-2">
-                {BUDGET_PRESETS.map((preset) => {
-                  const selected = budget.trim() === preset;
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      className={`rounded-full border px-3 py-2 text-xs font-medium transition ${
-                        selected
-                          ? "border-cyan-400 bg-cyan-400 text-slate-950"
-                          : "border-slate-700 bg-slate-950 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-200"
-                      }`}
-                      onClick={() => setBudget(preset)}
-                    >
-                      {preset} USDC
-                    </button>
-                  );
-                })}
-              </div>
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-w-0 space-y-6">
+          {currentTask.isLoading ? <Loading>Loading your current task…</Loading> : null}
+          {taskId && currentTask.error ? (
+            <div className="space-y-3">
+              <ErrorMessage>{`Could not load the current task. ${currentTask.error.message}`}</ErrorMessage>
+              <button type="button" className={SECONDARY_BUTTON} onClick={() => setTaskId(null)}>
+                Clear current task
+              </button>
             </div>
-            {allAgentsPrice && agents.data?.length ? (
-              <span className="mt-1.5 block text-xs text-slate-400">
-                Hiring all {agents.data.length} agents costs {formatUsdcPrice(allAgentsPrice)}.
-              </span>
-            ) : null}
-          </div>
-          <label className="block text-sm font-medium text-slate-200" htmlFor="task-criteria">
-            Acceptance criteria (one per line)
-            <textarea
-              id="task-criteria"
-              className={FIELD_CLASS}
-              rows={5}
-              placeholder={
-                "Example:\nThe store shows products with prices\nI can add a product to the cart"
-              }
-              value={criteria}
-              onChange={(event) => {
-                const next = event.target.value;
-                setCriteria(next);
-                // The client must confirm the list again after changing it.
-                setIsConfirmed(false);
-                resetClarifyIfPromptChanged(description, next);
-              }}
-            />
-          </label>
-          <label className="flex items-start gap-3 rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-3 text-sm text-slate-200">
-            <input
-              type="checkbox"
-              className="mt-1 accent-cyan-400"
-              checked={isConfirmed}
-              onChange={(event) => setIsConfirmed(event.target.checked)}
-            />
-            Your work will be judged only by this list
-          </label>
-          {showClarify ? (
-            <ClarifyQuestionsPanel
-              questions={clarifyQuestions}
-              answers={clarifyAnswers}
-              onAnswerChange={(id, value) =>
-                setClarifyAnswers((current) => ({ ...current, [id]: value }))
-              }
-              onApply={onApplyClarifications}
-              onSkip={onSkipClarifications}
-            />
           ) : null}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <button
-              className="rounded-xl bg-cyan-400 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-300"
-              type="submit"
-            >
-              {isCheckingClarity
-                ? "Checking prompt clarity..."
-                : plan.isPending
-                  ? "Check your wallet…"
-                  : "Sign and plan task"}
-            </button>
+          {isPlanned ? null : planCard}
+
+          {isChatOpen ? (
+            <div className="space-y-5" role="log" aria-label="Chat">
+              {isNewChat ? (
+                <Notice tone="info">
+                  You are starting a new task. Your current task stays until you sign a new plan.
+                </Notice>
+              ) : null}
+
+              {step === "describe" ? (
+                <div className={`${CARD} space-y-4 sm:!p-8`}>
+                  <h3 className="text-center text-2xl font-semibold text-slate-50 sm:text-3xl">
+                    What do you want to build?
+                  </h3>
+                  <Composer
+                    label="What do you want to build?"
+                    placeholder="Describe the website or app you need…"
+                    rows={5}
+                    value={input}
+                    canSend={!isBusy && input.trim() !== ""}
+                    onChange={setInput}
+                    onSend={() => void sendDescription(input.trim())}
+                  />
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      className={SECONDARY_BUTTON}
+                      onClick={() => setInput(EXAMPLE)}
+                    >
+                      Use an example: shoe store
+                    </button>
+                    <p className={HINT}>Planning is free and does not move USDC.</p>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <AppMessage>
+                    <Bubble>What do you want to build?</Bubble>
+                  </AppMessage>
+                  <UserMessage
+                    changeLabel="Change what you want to build"
+                    onChange={canChange ? changeDescription : undefined}
+                  >
+                    {description ?? ""}
+                  </UserMessage>
+                </>
+              )}
+
+              {step === "checking" ? (
+                <AppMessage>
+                  <Loading>Checking if your request is clear…</Loading>
+                </AppMessage>
+              ) : null}
+              {clarifyFailed && description !== null ? (
+                <AppMessage>
+                  <Notice tone="warning">
+                    Follow-up questions are not available right now. You can still plan your task.
+                  </Notice>
+                </AppMessage>
+              ) : null}
+
+              {answered.map((item) => (
+                <div key={item.id} className="space-y-5">
+                  <AppMessage>
+                    <Bubble>{item.question}</Bubble>
+                  </AppMessage>
+                  <UserMessage
+                    changeLabel={`Change your answer to: ${item.question}`}
+                    onChange={canChange ? () => changeAnswer(item) : undefined}
+                  >
+                    {answers[item.id] || "Skipped"}
+                  </UserMessage>
+                </div>
+              ))}
+
+              {step === "question" && question ? (
+                <>
+                  <AppMessage>
+                    <Bubble>{question.question}</Bubble>
+                    <p className={HINT}>
+                      Question {answered.length + 1} of {questions.length} ·{" "}
+                      {question.multiSelect ? "Pick one or more, then press Send" : "Pick one"}, or
+                      type your own answer
+                    </p>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {question.options.map((option, index) => {
+                        const isSelected = selected.includes(option.title);
+                        return (
+                          <button
+                            key={index}
+                            type="button"
+                            aria-pressed={question.multiSelect ? isSelected : undefined}
+                            disabled={isBusy}
+                            className={`min-w-0 break-words rounded-xl border p-3 text-left text-sm transition disabled:opacity-50 ${
+                              isSelected
+                                ? "border-cyan-400 bg-cyan-950"
+                                : "border-slate-700 bg-slate-900 hover:border-cyan-500"
+                            }`}
+                            onClick={() => {
+                              if (!question.multiSelect) return answer(question, option.title);
+                              setSelected(
+                                isSelected
+                                  ? selected.filter((title) => title !== option.title)
+                                  : [...selected, option.title]
+                              );
+                            }}
+                          >
+                            <span className="block font-medium text-slate-100">
+                              {isSelected ? "✓ " : ""}
+                              {option.title}
+                            </span>
+                            <span className="mt-0.5 block text-xs text-slate-400">
+                              {option.description}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </AppMessage>
+                  <Composer
+                    label="Your own answer"
+                    placeholder="Or type your own answer…"
+                    rows={1}
+                    value={input}
+                    canSend={!isBusy && (input.trim() !== "" || selected.length > 0)}
+                    onChange={setInput}
+                    onSend={() => answer(question, composeClarifyAnswer(selected, input.trim()))}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className={SECONDARY_BUTTON}
+                      disabled={isBusy}
+                      onClick={() => answer(question, "")}
+                    >
+                      Skip this question
+                    </button>
+                    {questions.length - answered.length > 1 ? (
+                      <button
+                        type="button"
+                        className={SECONDARY_BUTTON}
+                        disabled={isBusy}
+                        onClick={skipQuestions}
+                      >
+                        Skip all questions
+                      </button>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
+
+              {step === "budget" ||
+              step === "criteria" ||
+              (step === "planned" && budget !== null) ? (
+                <AppMessage>
+                  <Bubble>What is your budget in USDC?</Bubble>
+                  {step === "budget" ? (
+                    <>
+                      {allAgentsPrice && agents.data?.length ? (
+                        <p className={HINT}>
+                          Hiring all {agents.data.length} agents costs{" "}
+                          {formatUsdcPrice(allAgentsPrice)}.
+                        </p>
+                      ) : null}
+                      <div className="flex flex-wrap gap-2">
+                        {BUDGET_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            className={SECONDARY_BUTTON}
+                            disabled={isBusy}
+                            onClick={() => sendBudget(preset)}
+                          >
+                            {preset} USDC
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : null}
+                </AppMessage>
+              ) : null}
+              {step === "budget" ? (
+                <>
+                  <Composer
+                    label="Budget in USDC"
+                    placeholder="Or type an amount, for example 0.5"
+                    rows={1}
+                    isNumber
+                    value={input}
+                    canSend={!isBusy && input.trim() !== ""}
+                    onChange={setInput}
+                    onSend={() => sendBudget(input)}
+                  />
+                  {formError ? <ErrorMessage>{formError}</ErrorMessage> : null}
+                </>
+              ) : null}
+              {budget !== null && step !== "question" ? (
+                <UserMessage
+                  changeLabel="Change your budget"
+                  onChange={canChange ? changeBudget : undefined}
+                >
+                  {`${budget} USDC`}
+                </UserMessage>
+              ) : null}
+
+              {step === "criteria" ? (
+                <AppMessage>
+                  <Bubble>
+                    {answered.some((item) => answers[item.id])
+                      ? "How will you check the work? I added your answers. You can edit the list."
+                      : "How will you check the work? Write one check per line."}
+                  </Bubble>
+                  <fieldset disabled={isBusy} className={`${CARD} min-w-0 space-y-4`}>
+                    <div>
+                      <label className={LABEL} htmlFor="task-criteria">
+                        Acceptance criteria, one per line
+                      </label>
+                      <textarea
+                        id="task-criteria"
+                        className={FIELD}
+                        rows={5}
+                        placeholder={
+                          "Example:\nThe store shows products with prices\nI can add a product to the cart"
+                        }
+                        value={criteria}
+                        onChange={(event) => {
+                          setCriteria(event.target.value);
+                          // The client must confirm the list again after changing it.
+                          setIsConfirmed(false);
+                        }}
+                      />
+                    </div>
+                    <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-700 bg-slate-950/50 p-3 text-sm text-slate-200">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-5 w-5 shrink-0 accent-cyan-400"
+                        checked={isConfirmed}
+                        onChange={(event) => setIsConfirmed(event.target.checked)}
+                      />
+                      Your work will be judged only by this list
+                    </label>
+                    <button
+                      type="button"
+                      className={`${PRIMARY_BUTTON} w-full sm:w-auto`}
+                      onClick={submitPlan}
+                    >
+                      {plan.isPending ? "Working…" : "Sign and plan task"}
+                    </button>
+                    <p className={HINT}>
+                      Your wallet asks for a signature. Planning is free and does not move USDC.
+                      {taskId ? " A new plan replaces the current task on this screen." : ""}
+                    </p>
+                  </fieldset>
+                  {plan.isPending ? (
+                    <Loading>Sign in your wallet, then wait for the backend to make the plan…</Loading>
+                  ) : null}
+                  {errorText ? <ErrorMessage>{errorText}</ErrorMessage> : null}
+                  {isBudgetTooLow ? (
+                    <button type="button" className={SECONDARY_BUTTON} onClick={changeBudget}>
+                      Change budget
+                    </button>
+                  ) : null}
+                </AppMessage>
+              ) : null}
+              <div ref={endRef} />
+            </div>
+          ) : null}
+
+          {isPlanned ? planCard : null}
+
+          {taskId && (isPlanned || !isNewChat) ? (
             <button
               type="button"
-              className="text-sm text-slate-400 underline-offset-2 transition hover:text-slate-200 hover:underline"
-              onClick={() => void onCheckPromptClarity()}
+              className={SECONDARY_BUTTON}
+              disabled={isBusy}
+              onClick={() => {
+                resetChat();
+                setIsNewChat(true);
+              }}
             >
-              Check prompt clarity
+              Start a new task
             </button>
-          </div>
-        </fieldset>
-        {clarityNote ? <p className="text-sm text-slate-300">{clarityNote}</p> : null}
-        {errorText ? <ErrorMessage>{errorText}</ErrorMessage> : null}
-        <p className="text-xs text-slate-400">
-          Planning is free and does not move USDC.
-          {taskId ? " A new plan replaces the current task on this screen." : ""}
-        </p>
-      </form>
-
-      {currentTask.isLoading ? (
-        <p className="text-sm text-slate-400">Loading your current task…</p>
-      ) : null}
-      {taskId && currentTask.error ? (
-        <div className="space-y-2">
-          <ErrorMessage>{`Could not load the current task. ${currentTask.error.message}`}</ErrorMessage>
-          <button
-            className="rounded bg-slate-800 px-3 py-2 text-sm"
-            onClick={() => setTaskId(null)}
-          >
-            Clear current task
-          </button>
+          ) : null}
+          {taskId && isNewChat ? (
+            <button
+              type="button"
+              className={SECONDARY_BUTTON}
+              disabled={isBusy}
+              onClick={() => {
+                resetChat();
+                setIsNewChat(false);
+              }}
+            >
+              Cancel and keep my current task
+            </button>
+          ) : null}
         </div>
-      ) : null}
-      {currentTask.data ? (
-        <PlanSummary
-          task={currentTask.data}
-          agents={agents.data ?? []}
-          connectedAddress={wallet.address}
-          isFinalListAccepted={isFinalListAccepted}
-          onFinalListAcceptedChange={(accepted) => setAcceptedPlan(accepted ? currentPlan : null)}
-        />
-      ) : null}
+
+        <aside className="min-w-0 space-y-4">
+          <h3 className={H3}>Agents you can hire</h3>
+          {agents.isPending ? <Loading>Loading agents…</Loading> : null}
+          {agents.error ? <ErrorMessage>{agents.error.message}</ErrorMessage> : null}
+          {agents.data?.length === 0 ? <Empty>The backend returned no agents.</Empty> : null}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+            {agents.data?.map((agent) => <AgentCard key={agent.id} agent={agent} />)}
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }

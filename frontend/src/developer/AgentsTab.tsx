@@ -12,9 +12,9 @@ import {
   LINK,
   PageHeader,
   PaymentWarning,
-  PRIMARY_BUTTON,
   QueryState,
 } from "./ui";
+import { Badge, Notice, PRIMARY_LINK } from "../components/ui";
 import type { DeveloperData } from "./useDeveloperData";
 
 function Capabilities({ items }: { items: string[] }) {
@@ -36,15 +36,17 @@ function AgentCard({ agent }: { agent: AgentProfile }) {
   return (
     <a
       href={`#agents/${agent.id}`}
-      className={`${CARD} flex min-w-0 flex-col gap-3 hover:border-violet-500`}
+      className={`${CARD} flex min-w-0 flex-col gap-3 transition hover:border-cyan-500`}
     >
       <div className="flex items-start justify-between gap-3">
         <h3 className="min-w-0 break-words font-medium">{agent.name}</h3>
-        <span className="whitespace-nowrap font-semibold text-violet-300">
+        <span className="whitespace-nowrap font-semibold text-cyan-300">
           {formatUsdcPrice(agent.priceUsdc)}
         </span>
       </div>
-      <p className="text-xs uppercase tracking-wide text-slate-400">{agent.category}</p>
+      <p>
+        <Badge tone="neutral">{agent.category}</Badge>
+      </p>
       <p className="line-clamp-3 break-words text-sm text-slate-300">{agent.description}</p>
       <Capabilities items={agent.capabilities} />
     </a>
@@ -62,17 +64,6 @@ function BackLink() {
     <a className={`text-sm ${LINK}`} href="#agents">
       ← My Agents
     </a>
-  );
-}
-
-function Notice({ children }: { children: string }) {
-  return (
-    <p
-      className="rounded-xl border border-emerald-800 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-300"
-      role="status"
-    >
-      {children}
-    </p>
   );
 }
 
@@ -111,10 +102,10 @@ function AgentDetail({
           onDeleted={onDeleted}
         />
       ) : (
-        <p className="break-words text-sm text-amber-200">
+        <Notice tone="info">
           This agent uses another wallet ({agent.walletAddress}). Connect that wallet to edit or
           delete it.
-        </p>
+        </Notice>
       )}
       <div className={`${CARD} space-y-4 text-sm`}>
         <p className="break-words text-slate-300">{agent.description}</p>
@@ -168,7 +159,12 @@ export function AgentsTab({ data, detail }: { data: DeveloperData; detail: strin
     window.location.replace(`#agents/${agentId}`);
   }
 
-  const noticeBox = notice?.detail === detail ? <Notice>{notice.text}</Notice> : null;
+  const noticeBox =
+    notice?.detail === detail ? (
+      <Notice tone="success" role="status">
+        {notice.text}
+      </Notice>
+    ) : null;
 
   if (detail === "new") {
     return (
@@ -205,7 +201,7 @@ export function AgentsTab({ data, detail }: { data: DeveloperData; detail: strin
         title="My Agents"
         subtitle="Agents registered with this wallet."
         action={
-          <a className={PRIMARY_BUTTON} href="#agents/new">
+          <a className={PRIMARY_LINK} href="#agents/new">
             New agent
           </a>
         }

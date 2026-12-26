@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { EscrowTaskStatus } from "@shared/types";
 import { JobsTable } from "./JobsTable";
+import { FIELD } from "../components/ui";
 import { Empty, JobsNote, PageHeader, QueryState, STATUS_TEXT } from "./ui";
 import type { DeveloperData } from "./useDeveloperData";
 
@@ -11,8 +12,6 @@ const STATUSES = [
   EscrowTaskStatus.Released,
   EscrowTaskStatus.Refunded,
 ];
-const SELECT =
-  "mt-1 block w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100";
 
 export function JobsTab({ data }: { data: DeveloperData }) {
   const [status, setStatus] = useState("");
@@ -35,7 +34,7 @@ export function JobsTab({ data }: { data: DeveloperData }) {
           <label className="text-sm text-slate-400">
             Status
             <select
-              className={SELECT}
+              className={FIELD}
               name="status"
               value={status}
               onChange={(event) => setStatus(event.target.value)}
@@ -51,7 +50,7 @@ export function JobsTab({ data }: { data: DeveloperData }) {
           <label className="text-sm text-slate-400">
             Agent
             <select
-              className={SELECT}
+              className={FIELD}
               name="agent"
               value={agentId}
               onChange={(event) => setAgentId(event.target.value)}

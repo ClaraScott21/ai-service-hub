@@ -10,7 +10,10 @@ export function ClientApp() {
 
   return (
     <Layout view={view} onViewChange={setView}>
-      {view === "marketplace" ? <MarketplaceCreateTask /> : null}
+      {/* Stays loaded, so the chat is still there after a look at another step. */}
+      <div hidden={view !== "marketplace"}>
+        <MarketplaceCreateTask />
+      </div>
       {view === "run" ? <LiveAgentRun /> : null}
       {view === "preview" ? <ResultPreview /> : null}
       {view === "dispute" ? <DisputeProof /> : null}

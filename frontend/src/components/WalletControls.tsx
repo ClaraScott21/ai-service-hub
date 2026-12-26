@@ -1,6 +1,7 @@
 import { useBalances } from "../hooks/useBalances";
 import { useWallet } from "../hooks/useWallet";
 import { formatEth, formatUsdc } from "../lib/format";
+import { PRIMARY_BUTTON, SECONDARY_BUTTON, WARNING_BUTTON } from "./ui";
 
 function balanceText(
   balance: { value: bigint | undefined; isError: boolean },
@@ -17,16 +18,16 @@ export function WalletControls() {
   const balances = useBalances();
 
   return (
-    <div className="flex flex-col items-end gap-2">
-      <div className="flex items-center gap-3">
+    <div className="flex w-full flex-col gap-2 sm:w-auto sm:items-end">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         {wallet.isConnected ? (
           <>
-            <span className="text-sm text-slate-300">
+            <span className="rounded-lg bg-slate-800 px-3 py-2.5 text-sm tabular-nums text-slate-200">
               {wallet.address?.slice(0, 6)}…{wallet.address?.slice(-4)}
             </span>
             {!wallet.isCorrectChain ? (
               <button
-                className="rounded bg-amber-400 px-3 py-2 text-sm font-medium text-slate-950 disabled:opacity-60"
+                className={WARNING_BUTTON}
                 onClick={() => wallet.switchToArbitrumSepolia()}
                 disabled={wallet.isSwitching}
               >
@@ -34,7 +35,7 @@ export function WalletControls() {
               </button>
             ) : null}
             <button
-              className="rounded bg-slate-800 px-3 py-2 text-sm"
+              className={SECONDARY_BUTTON}
               onClick={() => wallet.disconnect()}
             >
               Disconnect
@@ -42,7 +43,7 @@ export function WalletControls() {
           </>
         ) : (
           <button
-            className="rounded bg-cyan-500 px-3 py-2 text-sm font-medium text-slate-950"
+            className={`${PRIMARY_BUTTON} w-full sm:w-auto`}
             onClick={() => wallet.connectInjected()}
             disabled={wallet.isPending}
           >
@@ -57,12 +58,12 @@ export function WalletControls() {
         </p>
       ) : null}
       {wallet.isConnected && !wallet.isCorrectChain && wallet.switchError ? (
-        <p className="max-w-sm text-right text-xs text-amber-300" role="alert">
+        <p className="max-w-sm text-sm text-rose-300 sm:text-right" role="alert">
           {wallet.switchError}
         </p>
       ) : null}
       {wallet.connectError ? (
-        <p className="max-w-sm text-right text-xs text-amber-300" role="alert">
+        <p className="max-w-sm text-sm text-rose-300 sm:text-right" role="alert">
           {wallet.connectError}
         </p>
       ) : null}

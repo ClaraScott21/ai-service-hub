@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Address } from "@shared/types";
 import { EvidenceForm } from "../components/EvidenceForm";
+import { Badge } from "../components/ui";
 import { klerosCaseUrl, rulingText, sameAddress } from "../lib/escrowTask";
 import { formatUsdcPrice } from "../lib/format";
 import { CARD, Empty, LINK, JobsNote, PageHeader, QueryState, SECONDARY_BUTTON } from "./ui";
@@ -17,11 +18,7 @@ function DisputeCard({ job, wallet }: { job: Job; wallet: Address }) {
         <p className="font-medium">
           Job #{task.id} · {formatUsdcPrice(task.amount)}
         </p>
-        <span
-          className={`rounded-full px-2.5 py-1 text-xs font-medium ${isOpen ? "bg-amber-950 text-amber-300" : "bg-slate-800 text-slate-200"}`}
-        >
-          {isOpen ? "Open" : "Ruled"}
-        </span>
+        <Badge tone={isOpen ? "warning" : "neutral"}>{isOpen ? "Open" : "Ruled"}</Badge>
       </div>
       <p className="text-sm text-slate-300">
         {isOpen ? "Waiting for the Kleros ruling." : rulingText(task.ruling)} Raised by the{" "}
@@ -52,7 +49,11 @@ function DisputeCard({ job, wallet }: { job: Job; wallet: Address }) {
           Only the client or the agent wallet in the escrow can add evidence here.
         </p>
       ) : null}
-      {isOpen && isFormOpen ? <EvidenceForm taskId={task.id} sender={wallet} /> : null}
+      {isOpen && isFormOpen ? (
+        <div className="border-t border-slate-800 pt-4">
+          <EvidenceForm taskId={task.id} sender={wallet} />
+        </div>
+      ) : null}
     </li>
   );
 }
