@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { GENERATED_ROOT } from "./config";
 import { HttpError } from "./errors";
+import { persistDeliverableFile } from "./persist";
 import { requireTaskId } from "./validation";
 
 export function taskOutputDir(taskId: string): string {
@@ -20,6 +21,7 @@ export function writeTaskFile(taskId: string, relativePath: string, contents: st
   const resolved = resolveSafeTaskPath(taskId, relativePath);
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   fs.writeFileSync(resolved, contents);
+  persistDeliverableFile(taskId, relativePath, contents);
   if (!fs.existsSync(resolved)) {
     throw new Error(`Failed to write ${relativePath} for ${taskId}`);
   }

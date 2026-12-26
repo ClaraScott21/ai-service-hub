@@ -206,7 +206,7 @@ async function readOnChainTask(escrowAddress: Address, onChainTaskId: string): P
 
 function expectedEscrowAddress(): Address | undefined {
   const artifact = loadEscrowArtifact();
-  return artifact.address || (getEscrowAddressFromEnv() as Address | undefined);
+  return artifact.address || (getEscrowAddressFromEnv() as Address);
 }
 
 function assertConfiguredEscrowAddress(escrowAddress: Address): void {

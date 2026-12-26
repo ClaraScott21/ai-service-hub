@@ -11,6 +11,7 @@ import { getAgentById, isPreRegisteredAgentId, quoteAgents } from "../agents/reg
 import { HttpError } from "../errors";
 import { hashAcceptanceCriteria } from "../hash";
 import { llmClient } from "../services/llm";
+import { flushPersistence } from "../persist";
 import { taskStore } from "../store/memory";
 import { requireAddress, requireString, requireUsdcAmount } from "../validation";
 
@@ -288,5 +289,7 @@ export async function planTask(request: PlanTaskRequest): Promise<TaskRecord> {
     updatedAt: now,
   };
 
-  return taskStore.set(task);
+  const saved = taskStore.set(task);
+  await flushPersistence();
+  return saved;
 }
