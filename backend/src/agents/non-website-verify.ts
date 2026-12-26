@@ -196,6 +196,53 @@ async function verifyCriteriaWithLlm(
   }
 }
 
+export function validateDeveloperDeliverableStructure(taskId: string): {
+  passed: boolean;
+  detail: string;
+} {
+  const files = listDeliverableFiles(taskId);
+  const nonEmpty = files.filter((relative) => fileIsNonEmptyText(taskId, relative));
+  if (nonEmpty.length === 0) {
+    return {
+      passed: false,
+      detail: "No non-empty deliverable files were written by the hired agent(s)",
+    };
+  }
+
+  for (const relative of files) {
+    const contents = readTaskFileIfPresent(taskId, relative);
+    if (contents === null || contents.trim().length === 0) {
+      return { passed: false, detail: `${relative} is missing or empty` };
+    }
+
+    const ext = path.extname(relative).toLowerCase();
+    if (ext === ".json") {
+      try {
+        JSON.parse(contents);
+      } catch (error) {
+        return {
+          passed: false,
+          detail:
+            error instanceof Error
+              ? `${relative} is not valid JSON: ${error.message}`
+              : `${relative} is not valid JSON`,
+        };
+      }
+    }
+    if (ext === ".js") {
+      const error = jsSyntaxError(contents, relative);
+      if (error) {
+        return { passed: false, detail: `${relative} syntax error: ${error}` };
+      }
+    }
+  }
+
+  return {
+    passed: true,
+    detail: `Found ${nonEmpty.length} non-empty deliverable file(s): ${nonEmpty.join(", ")}`,
+  };
+}
+
 export async function verifyDeveloperDeliverablesOnDisk(taskId: string): Promise<VerificationReport> {
   const task = requireTask(taskId);
   const checks: VerificationCheck[] = [];
