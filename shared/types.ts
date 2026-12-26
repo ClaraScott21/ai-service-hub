@@ -1,0 +1,308 @@
+/**
+ * AgentTrust frozen shared types and chain constants.
+ *
+ * Ownership: Member 3 owns this file after the bootstrap PR.
+ * Other members MUST NOT edit it without team agreement.
+ * Frontend and backend import from this file. Do not duplicate these types.
+ *
+ * Network: Arbitrum Sepolia (chainId 421614). Testnets only. Never real funds.
+ */
+
+export const CHAIN_CONFIG = {
+  chainId: 421614,
+  chainName: "Arbitrum Sepolia",
+  rpcUrl: "https://sepolia-rollup.arbitrum.io/rpc",
+  explorerUrl: "https://sepolia.arbiscan.io",
+  klerosCourtUrl: "https://v2-testnet.kleros.builders",
+  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  usdcAddress: "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d",
+  usdcDecimals: 6,
+  usdcSymbol: "USDC",
+  kleros: {
+    klerosCore: "0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479",
+    disputeResolver: "0xed31bEE8b1F7cE89E93033C0d3B2ccF4cEb27652",
+    evidenceModule: "0xA88A9a25cE7f1d8b3941dA3b322Ba91D009E1397",
+    courtId: 8,
+    courtName: "Agentic Commerce Court",
+    minJurors: 3,
+    disputeKitId: 1,
+    rulingOptions: 2,
+  },
+  demoWallets: {
+    client: "0xefef200D2b22968fa219B21Ae032713F4799eBD5",
+    agent: "0x6c6e5D82892b46382D24bca272da895Acd59dd76",
+  },
+} as const;
+
+export type Address = `0x${string}`;
+export type Hex = `0x${string}`;
+
+/** On-chain AgentTrustEscrow.TaskStatus — keep in sync with the Solidity enum. */
+export enum EscrowTaskStatus {
+  None = 0,
+  Funded = 1,
+  Submitted = 2,
+  Disputed = 3,
+  Released = 4,
+  Refunded = 5,
+}
+
+/** Off-chain task lifecycle used by the REST API and UI. */
+export enum TaskStatus {
+  Draft = "draft",
+  Planned = "planned",
+  AwaitingFunding = "awaiting_funding",
+  Funded = "funded",
+  Running = "running",
+  Submitted = "submitted",
+  Approved = "approved",
+  Disputed = "disputed",
+  Released = "released",
+  Refunded = "refunded",
+  Failed = "failed",
+}
+
+export enum SubtaskStatus {
+  Pending = "pending",
+  Assigned = "assigned",
+  Running = "running",
+  Completed = "completed",
+  Failed = "failed",
+  Disputed = "disputed",
+}
+
+export enum AgentStatus {
+  Idle = "idle",
+  Busy = "busy",
+  Offline = "offline",
+}
+
+export enum AgentCategory {
+  Frontend = "frontend",
+  Design = "design",
+  Backend = "backend",
+  Testing = "testing",
+  Orchestrator = "orchestrator",
+}
+
+export enum DisputeRuling {
+  RefuseToArbitrate = 0,
+  AgentWins = 1,
+  ClientWins = 2,
+}
+
+export enum DisputeStatus {
+  None = "none",
+  Open = "open",
+  Ruled = "ruled",
+  Executed = "executed",
+}
+
+export interface AgentProfile {
+  id: string;
+  name: string;
+  description: string;
+  category: AgentCategory;
+  capabilities: string[];
+  /** Price in USDC base units (6 decimals). Example: 1 USDC = "1000000". */
+  priceUsdc: string;
+  reputation: number;
+  status: AgentStatus;
+  walletAddress: Address;
+}
+
+export interface AgentMessage {
+  taskId: string;
+  fromAgent: string;
+  toAgent: string;
+  action: string;
+  requirements?: Record<string, unknown>;
+  budgetUsdc?: string;
+  status?: string;
+  deliverable?: Deliverable;
+  summary?: string;
+  evidence?: string[];
+}
+
+export interface Deliverable {
+  type: "website" | "api" | "design" | "test-report" | "other";
+  location: string;
+  previewUrl?: string;
+  summary: string;
+  verified: boolean;
+}
+
+export interface Subtask {
+  id: string;
+  taskId: string;
+  assignedAgent: string;
+  description: string;
+  /** Price in USDC base units (6 decimals). */
+  priceUsdc: string;
+  status: SubtaskStatus;
+  result?: Deliverable;
+  hiredByAgentId?: string;
+}
+
+export interface DisputeRecord {
+  id: string;
+  taskId: string;
+  onChainTaskId?: string;
+  disputeId?: string;
+  raisedBy: Address;
+  evidenceUri: string;
+  status: DisputeStatus;
+  ruling?: DisputeRuling;
+  klerosCaseUrl?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export interface TaskRecord {
+  id: string;
+  clientWallet: Address;
+  description: string;
+  /** Budget in USDC base units (6 decimals). */
+  budgetUsdc: string;
+  quotedPriceUsdc?: string;
+  status: TaskStatus;
+  selectedAgents: string[];
+  subtasks: Subtask[];
+  deliverables: Deliverable[];
+  acceptanceCriteria: string;
+  acceptanceCriteriaHash?: Hex;
+  metadataUri?: string;
+  escrowAddress?: Address;
+  onChainTaskId?: string;
+  fundTxHash?: Hex;
+  approveTxHash?: Hex;
+  disputeTxHash?: Hex;
+  dispute?: DisputeRecord;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OnChainTask {
+  id: string;
+  client: Address;
+  agent: Address;
+  amount: string;
+  acceptanceCriteriaHash: Hex;
+  metadataUri: string;
+  deliverableUri: string;
+  evidenceUri: string;
+  status: EscrowTaskStatus;
+  disputeId: string;
+  ruling: number;
+  disputedBy: Address;
+}
+
+/* -------------------------------------------------------------------------- */
+/* REST API contract                                                          */
+/* Base URL: http://localhost:3001                                            */
+/* All JSON. USDC amounts are strings in 6-decimal base units.                 */
+/* -------------------------------------------------------------------------- */
+
+/** GET /api/health */
+export interface HealthResponse {
+  ok: true;
+  service: "agenttrust-backend";
+  network: "arbitrum-sepolia";
+  chainId: 421614;
+}
+
+/** GET /api/agents */
+export interface ListAgentsResponse {
+  agents: AgentProfile[];
+}
+
+/** POST /api/tasks/plan
+ *  Body: PlanTaskRequest
+ *  Creates a task, runs Orchestrator decomposition, returns the plan and quote.
+ *  Does not move funds. Client still has to fund escrow on-chain.
+ */
+export interface PlanTaskRequest {
+  clientWallet: Address;
+  description: string;
+  budgetUsdc: string;
+  acceptanceCriteria: string;
+}
+
+export interface PlanTaskResponse {
+  task: TaskRecord;
+}
+
+/** POST /api/tasks/:id/confirm-funded
+ *  Body: ConfirmFundedRequest
+ *  Called after the client createTask tx is mined. Backend verifies the receipt
+ *  on Arbitrum Sepolia before marking the task Funded. Never trust the client.
+ */
+export interface ConfirmFundedRequest {
+  txHash: Hex;
+  escrowAddress: Address;
+  onChainTaskId: string;
+}
+
+export interface ConfirmFundedResponse {
+  task: TaskRecord;
+}
+
+/** GET /api/tasks/:id */
+export interface GetTaskResponse {
+  task: TaskRecord;
+}
+
+/** POST /api/tasks/:id/approve
+ *  Body: ApproveTaskRequest
+ *  Records the client's on-chain approveWork tx after verifying the receipt.
+ */
+export interface ApproveTaskRequest {
+  txHash: Hex;
+}
+
+export interface ApproveTaskResponse {
+  task: TaskRecord;
+}
+
+/** POST /api/tasks/:id/dispute
+ *  Body: DisputeTaskRequest
+ *  Records the on-chain raiseDispute tx after verifying the receipt.
+ */
+export interface DisputeTaskRequest {
+  txHash: Hex;
+  evidenceUri: string;
+  raisedBy: Address;
+}
+
+export interface DisputeTaskResponse {
+  task: TaskRecord;
+}
+
+/** POST /api/tasks/:id/ruling
+ *  Body: RulingTaskRequest
+ *  Records a Kleros ruling after reading it from chain. Do not invent rulings.
+ */
+export interface RulingTaskRequest {
+  txHash: Hex;
+  disputeId: string;
+  ruling: DisputeRuling;
+}
+
+export interface RulingTaskResponse {
+  task: TaskRecord;
+}
+
+export interface ApiError {
+  error: string;
+  code: string;
+  details?: unknown;
+}
+
+export const PRE_REGISTERED_AGENT_IDS = [
+  "frontend_agent",
+  "design_agent",
+  "backend_agent",
+  "testing_agent",
+] as const;
+
+export type PreRegisteredAgentId = (typeof PRE_REGISTERED_AGENT_IDS)[number];
