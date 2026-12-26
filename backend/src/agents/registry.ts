@@ -11,8 +11,9 @@ import {
   type Address,
   type PreRegisteredAgentId,
 } from "../../../shared/types";
-import { DATA_ROOT } from "../config";
+import { DATA_ROOT, getMaxDeveloperAgents } from "../config";
 import { HttpError } from "../errors";
+import { persistDeveloperAgentsSnapshot } from "../persist";
 import { assertSafeEndpointUrl } from "../services/externalAgent";
 import { DEVELOPER_STARTER_REPUTATION, reputationStore } from "../store/reputation";
 import { requireUsdcAmount } from "../validation";
@@ -87,15 +88,40 @@ const busy = new Set<string>();
 const developerAgents = new Map<string, RegisteredDeveloperAgent>();
 
 function persistDeveloperAgents(): void {
+  const agents = [...developerAgents.values()];
   try {
     fs.mkdirSync(DATA_ROOT, { recursive: true });
-    fs.writeFileSync(
-      DEVELOPER_AGENTS_FILE,
-      JSON.stringify([...developerAgents.values()], null, 2)
-    );
+    fs.writeFileSync(DEVELOPER_AGENTS_FILE, JSON.stringify(agents, null, 2));
   } catch {
     // Keep the in-memory registry if the host filesystem cannot persist it.
   }
+  persistDeveloperAgentsSnapshot(agents);
+}
+
+function isRegisteredDeveloperAgent(value: unknown): value is RegisteredDeveloperAgent {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Partial<RegisteredDeveloperAgent>;
+  const profile = record.profile;
+  if (!profile || typeof profile.id !== "string") return false;
+  if (isPreRegisteredAgentId(profile.id)) return false;
+  if (typeof record.endpointUrl !== "string") return false;
+  return true;
+}
+
+function toStoredDeveloperAgent(record: RegisteredDeveloperAgent): RegisteredDeveloperAgent {
+  const profile = record.profile;
+  return {
+    profile: {
+      id: profile.id,
+      name: profile.name,
+      description: profile.description,
+      category: profile.category,
+      capabilities: profile.capabilities,
+      priceUsdc: profile.priceUsdc,
+      walletAddress: profile.walletAddress,
+    },
+    endpointUrl: record.endpointUrl,
+  };
 }
 
 function loadDeveloperAgents(): void {
@@ -104,24 +130,8 @@ function loadDeveloperAgents(): void {
     const parsed = JSON.parse(fs.readFileSync(DEVELOPER_AGENTS_FILE, "utf8")) as unknown;
     if (!Array.isArray(parsed)) return;
     for (const item of parsed) {
-      if (!item || typeof item !== "object") continue;
-      const record = item as Partial<RegisteredDeveloperAgent>;
-      const profile = record.profile;
-      if (!profile || typeof profile.id !== "string") continue;
-      if (isPreRegisteredAgentId(profile.id)) continue;
-      if (typeof record.endpointUrl !== "string") continue;
-      developerAgents.set(profile.id, {
-        profile: {
-          id: profile.id,
-          name: profile.name,
-          description: profile.description,
-          category: profile.category,
-          capabilities: profile.capabilities,
-          priceUsdc: profile.priceUsdc,
-          walletAddress: profile.walletAddress,
-        },
-        endpointUrl: record.endpointUrl,
-      });
+      if (!isRegisteredDeveloperAgent(item)) continue;
+      developerAgents.set(item.profile.id, toStoredDeveloperAgent(item));
     }
   } catch {
     // Keep an empty developer registry if persisted files are unreadable.
@@ -160,6 +170,25 @@ export function getAgentEndpointUrl(id: string): string | undefined {
 
 export function listDeveloperAgents(): RegisteredDeveloperAgent[] {
   return [...developerAgents.values()];
+}
+
+export function replaceDeveloperAgents(agents: RegisteredDeveloperAgent[]): void {
+  developerAgents.clear();
+  for (const agent of agents) {
+    if (!isRegisteredDeveloperAgent(agent)) continue;
+    developerAgents.set(agent.profile.id, toStoredDeveloperAgent(agent));
+  }
+  persistDeveloperAgents();
+}
+
+export function restoreDeveloperAgentsFromDatabase(agents: RegisteredDeveloperAgent[]): void {
+  if (agents.length > 0) {
+    replaceDeveloperAgents(agents);
+    return;
+  }
+  if (developerAgents.size > 0) {
+    persistDeveloperAgents();
+  }
 }
 
 export function listAgents(): ListedAgent[] {
@@ -267,6 +296,14 @@ function allocateAgentId(name: string): string {
 
 export async function registerDeveloperAgent(body: unknown): Promise<ListedAgent> {
   const request = await parseRegisterAgentRequest(body);
+  const maxAgents = getMaxDeveloperAgents();
+  if (developerAgents.size >= maxAgents) {
+    throw new HttpError(
+      409,
+      "AGENT_LIMIT_REACHED",
+      `The marketplace already has the maximum of ${maxAgents} registered developer agents.`
+    );
+  }
   const id = allocateAgentId(request.name);
   const record: RegisteredDeveloperAgent = {
     profile: {
@@ -290,6 +327,11 @@ export function resetDeveloperAgentsForTests(): void {
   developerAgents.clear();
   busy.clear();
   persistDeveloperAgents();
+}
+
+export function clearDeveloperAgentsMemoryForTests(): void {
+  developerAgents.clear();
+  busy.clear();
 }
 
 /** @deprecated Use listAgents() so reputation stays live. */

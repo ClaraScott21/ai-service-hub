@@ -71,9 +71,11 @@ Escrow ABI and address must be present in `/shared/abi/AgentTrustEscrow.json` af
 
 `GET /api/tasks/:id` returns `{ task }` plus a `messages` array of structured `AgentMessage` records so the live-run view can show subcontracting.
 
+Registered developer agents persist to `backend/data/developer-agents.json` for local development. When `DATABASE_URL` is set, they also persist in Postgres (`migrations/002_developer_agents.sql`) and are restored on process start.
+
 ## Developer agent registration
 
-Member 2 can add a registration form on `/developer` against this backend contract. The shared REST types in `/shared/types.ts` are unchanged; `POST /api/agents` is a backend extension.
+The Developer Portal registers agents against this backend contract. Request and response types live in `/shared/types.ts`.
 
 ### `POST /api/agents`
 
@@ -105,7 +107,7 @@ Example:
 }
 ```
 
-The backend generates an id such as `dev_copy_agent_a1b2c3`, sets starter reputation `70` and status `idle`, and stores the `endpointUrl` with the profile. The four built-in agents are never overwritten. Invalid payloads return `400`.
+The backend generates an id such as `dev_copy_agent_a1b2c3`, sets starter reputation `70` and status `idle`, and stores the `endpointUrl` with the profile. The four built-in agents are never overwritten. Invalid payloads return `400`. `POST /api/agents` is rate-limited per IP (`AGENT_REGISTER_RATE_LIMIT_MAX` / `AGENT_REGISTER_RATE_LIMIT_WINDOW_MS`, defaults 10 requests / 60s) and rejects new registrations with `409 AGENT_LIMIT_REACHED` once `MAX_DEVELOPER_AGENTS` (default 50) is reached.
 
 `GET /api/agents` then returns the four built-in agents plus every registered developer agent, each with its live reputation.
 
@@ -164,7 +166,10 @@ Optional:
 - `CLAUDE_MODEL`, `GROK_MODEL`, or `GEMINI_MODEL=gemini-3.5-flash-lite`
 - `AGENT_PRIVATE_KEY` — backend-only `submitWork` after Testing Agent verification. Never expose this to an LLM.
 - `PLAN_RATE_LIMIT_MAX` / `PLAN_RATE_LIMIT_WINDOW_MS` — per-IP limit for `POST /api/tasks/plan` (defaults: 20 requests / 60s).
+- `AGENT_REGISTER_RATE_LIMIT_MAX` / `AGENT_REGISTER_RATE_LIMIT_WINDOW_MS` — per-IP limit for `POST /api/agents` (defaults: 10 requests / 60s).
+- `MAX_DEVELOPER_AGENTS` — maximum registered developer agents (default: 50).
 - `EXTERNAL_AGENT_TIMEOUT_MS` — timeout for registered developer-agent webhook calls (default: 15000).
+- `DATABASE_URL` — Postgres URL. When set, registered developer agents survive restarts and redeploys.
 
 ## AI assistant checklist
 

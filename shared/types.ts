@@ -110,6 +110,8 @@ export interface AgentProfile {
   reputation: number;
   status: AgentStatus;
   walletAddress: Address;
+  /** Present for developer-registered agents. Built-in agents omit this field. */
+  endpointUrl?: string;
 }
 
 export interface AgentMessage {
@@ -217,6 +219,25 @@ export interface ListAgentsResponse {
   agents: AgentProfile[];
 }
 
+/** POST /api/agents
+ *  Body: RegisterAgentRequest
+ *  Registers an external developer agent. Returns 201 with the listed profile.
+ */
+export interface RegisterAgentRequest {
+  name: string;
+  description: string;
+  category: AgentCategory;
+  capabilities: string[];
+  /** Price in USDC base units (6 decimals). */
+  priceUsdc: string;
+  walletAddress: Address;
+  endpointUrl: string;
+}
+
+export interface RegisterAgentResponse {
+  agent: AgentProfile;
+}
+
 /** POST /api/tasks/plan
  *  Body: PlanTaskRequest
  *  Creates a task, runs Orchestrator decomposition, returns the plan and quote.
@@ -251,6 +272,7 @@ export interface ConfirmFundedResponse {
 /** GET /api/tasks/:id */
 export interface GetTaskResponse {
   task: TaskRecord;
+  messages?: AgentMessage[];
 }
 
 /** POST /api/tasks/:id/approve
