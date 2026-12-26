@@ -72,6 +72,12 @@ export function persistDeveloperAgentsSnapshot(agents: PersistedDeveloperAgent[]
   });
 }
 
+export function deleteDeveloperAgentRecord(id: string): void {
+  enqueue(async () => {
+    await sql("delete from developer_agents where id = $1", [id]);
+  });
+}
+
 export function persistDeliverableFile(taskId: string, relativePath: string, contents: string | Buffer): void {
   enqueue(async () => {
     const buffer = Buffer.isBuffer(contents) ? contents : Buffer.from(contents);
