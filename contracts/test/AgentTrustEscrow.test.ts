@@ -19,6 +19,7 @@ const EVIDENCE = "ipfs://agenttrust/evidence";
 const COUNTER_EVIDENCE = "ipfs://agenttrust/counter-evidence";
 const CLIENT_EVIDENCE = "ipfs://agenttrust/client-follow-up";
 const DEFAULT_REVIEW_WINDOW = 3 * 24 * 60 * 60;
+const DEFAULT_DELIVERY_WINDOW = 24 * 60 * 60;
 
 enum Status {
   None = 0,
@@ -488,6 +489,232 @@ describe("AgentTrustEscrow", function () {
       );
       expect(await usdc.balanceOf(agent.address)).to.equal(USDC("25"));
       expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(0);
+    });
+  });
+
+  describe("4 required payout and refund outcomes", function () {
+    const AMOUNT = USDC("25");
+    const CLIENT_START = USDC("1000");
+
+    async function increasePastDeliveryDeadline() {
+      await ethers.provider.send("evm_increaseTime", [DEFAULT_DELIVERY_WINDOW + 1]);
+      await ethers.provider.send("evm_mine", []);
+    }
+
+    async function expectBalances(
+      usdc: MockUSDC,
+      escrow: AgentTrustEscrow,
+      client: HardhatEthersSigner,
+      agent: HardhatEthersSigner,
+      clientBal: bigint,
+      agentBal: bigint,
+      escrowBal: bigint
+    ) {
+      expect(await usdc.balanceOf(client.address)).to.equal(clientBal);
+      expect(await usdc.balanceOf(agent.address)).to.equal(agentBal);
+      expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(escrowBal);
+    }
+
+    it("1. Delivered and approved: Agent gets paid", async function () {
+      const { escrow, usdc, client, agent } = await loadFixture(deployFixture);
+
+      await escrow.connect(client).createTask(agent.address, AMOUNT, CRITERIA, METADATA);
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START - AMOUNT, 0n, AMOUNT);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Funded);
+
+      await escrow.connect(agent).submitWork(1, DELIVERABLE);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Submitted);
+
+      await expect(escrow.connect(client).approveWork(1))
+        .to.emit(escrow, "WorkApproved")
+        .withArgs(1, client.address)
+        .and.to.emit(escrow, "PaymentReleased")
+        .withArgs(1, agent.address, AMOUNT);
+
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START - AMOUNT, AMOUNT, 0n);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Released);
+    });
+
+    it("2. Disputed; client wins: Client gets a refund", async function () {
+      const { escrow, usdc, kleros, client, agent } = await loadFixture(deployFixture);
+
+      await escrow.connect(client).createTask(agent.address, AMOUNT, CRITERIA, METADATA);
+      await escrow.connect(agent).submitWork(1, DELIVERABLE);
+      await escrow.connect(client).raiseDispute(1, EVIDENCE, { value: FEE });
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Disputed);
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START - AMOUNT, 0n, AMOUNT);
+
+      await expect(kleros.giveRuling(0, 2))
+        .to.emit(escrow, "DisputeResolved")
+        .withArgs(1, 0, 2)
+        .and.to.emit(escrow, "PaymentRefunded")
+        .withArgs(1, client.address, AMOUNT);
+
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START, 0n, 0n);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Refunded);
+    });
+
+    it("3. Disputed; agent wins: Agent gets paid", async function () {
+      const { escrow, usdc, kleros, client, agent } = await loadFixture(deployFixture);
+
+      await escrow.connect(client).createTask(agent.address, AMOUNT, CRITERIA, METADATA);
+      await escrow.connect(agent).submitWork(1, DELIVERABLE);
+      await escrow.connect(client).raiseDispute(1, EVIDENCE, { value: FEE });
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Disputed);
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START - AMOUNT, 0n, AMOUNT);
+
+      await expect(kleros.giveRuling(0, 1))
+        .to.emit(escrow, "DisputeResolved")
+        .withArgs(1, 0, 1)
+        .and.to.emit(escrow, "PaymentReleased")
+        .withArgs(1, agent.address, AMOUNT);
+
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START - AMOUNT, AMOUNT, 0n);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Released);
+    });
+
+    it("4. Not delivered or failed: Client gets a refund via refundFailedTask", async function () {
+      const { escrow, usdc, client, agent } = await loadFixture(deployFixture);
+
+      await escrow.connect(client).createTask(agent.address, AMOUNT, CRITERIA, METADATA);
+      const task = await escrow.getTask(1);
+      expect(task.deliveryDeadline).to.be.gt(0);
+      expect(await escrow.DEFAULT_DELIVERY_WINDOW()).to.equal(DEFAULT_DELIVERY_WINDOW);
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START - AMOUNT, 0n, AMOUNT);
+
+      await expect(escrow.connect(agent).refundFailedTask(1))
+        .to.emit(escrow, "PaymentRefunded")
+        .withArgs(1, client.address, AMOUNT)
+        .and.to.emit(escrow, "TaskFailedRefunded")
+        .withArgs(1, client.address, AMOUNT);
+
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START, 0n, 0n);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Refunded);
+    });
+
+    it("4. Not delivered or failed: Client gets a refund via refundIfUndelivered after deliveryDeadline", async function () {
+      const { escrow, usdc, client, agent } = await loadFixture(deployFixture);
+
+      await escrow.connect(client).createTask(agent.address, AMOUNT, CRITERIA, METADATA);
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START - AMOUNT, 0n, AMOUNT);
+
+      await increasePastDeliveryDeadline();
+
+      await expect(escrow.connect(client).refundIfUndelivered(1))
+        .to.emit(escrow, "PaymentRefunded")
+        .withArgs(1, client.address, AMOUNT)
+        .and.to.emit(escrow, "UndeliveredRefunded")
+        .withArgs(1, client.address, AMOUNT);
+
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START, 0n, 0n);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Refunded);
+    });
+
+    it("4. refundIfUndelivered reverts before deliveryDeadline", async function () {
+      const { escrow, usdc, client, agent } = await loadFixture(deployFixture);
+      await escrow.connect(client).createTask(agent.address, AMOUNT, CRITERIA, METADATA);
+
+      await expect(escrow.connect(client).refundIfUndelivered(1)).to.be.revertedWithCustomError(
+        escrow,
+        "DeliveryWindowNotElapsed"
+      );
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START - AMOUNT, 0n, AMOUNT);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Funded);
+    });
+
+    it("4. refund paths revert for unauthorized callers", async function () {
+      const { escrow, usdc, client, agent, stranger } = await loadFixture(deployFixture);
+      await escrow.connect(client).createTask(agent.address, AMOUNT, CRITERIA, METADATA);
+
+      await expect(escrow.connect(client).refundFailedTask(1)).to.be.revertedWithCustomError(
+        escrow,
+        "NotAgent"
+      );
+      await expect(escrow.connect(stranger).refundFailedTask(1)).to.be.revertedWithCustomError(
+        escrow,
+        "NotAgent"
+      );
+      await expect(escrow.connect(agent).refundIfUndelivered(1)).to.be.revertedWithCustomError(
+        escrow,
+        "NotClient"
+      );
+      await expect(escrow.connect(stranger).refundIfUndelivered(1)).to.be.revertedWithCustomError(
+        escrow,
+        "NotClient"
+      );
+
+      await increasePastDeliveryDeadline();
+      await expect(escrow.connect(agent).refundIfUndelivered(1)).to.be.revertedWithCustomError(
+        escrow,
+        "NotClient"
+      );
+      await expect(escrow.connect(stranger).refundIfUndelivered(1)).to.be.revertedWithCustomError(
+        escrow,
+        "NotClient"
+      );
+
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START - AMOUNT, 0n, AMOUNT);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Funded);
+    });
+
+    it("4. refund paths revert once submitWork was called", async function () {
+      const { escrow, usdc, client, agent } = await loadFixture(deployFixture);
+      await escrow.connect(client).createTask(agent.address, AMOUNT, CRITERIA, METADATA);
+      await escrow.connect(agent).submitWork(1, DELIVERABLE);
+
+      await expect(escrow.connect(agent).refundFailedTask(1)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+      await expect(escrow.connect(client).refundIfUndelivered(1)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+
+      await increasePastDeliveryDeadline();
+      await expect(escrow.connect(agent).refundFailedTask(1)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+      await expect(escrow.connect(client).refundIfUndelivered(1)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START - AMOUNT, 0n, AMOUNT);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Submitted);
+    });
+
+    it("4. prevents a double refund after refundFailedTask or refundIfUndelivered", async function () {
+      const { escrow, usdc, client, agent } = await loadFixture(deployFixture);
+      await escrow.connect(client).createTask(agent.address, AMOUNT, CRITERIA, METADATA);
+
+      await escrow.connect(agent).refundFailedTask(1);
+      await expect(escrow.connect(agent).refundFailedTask(1)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+      await increasePastDeliveryDeadline();
+      await expect(escrow.connect(client).refundIfUndelivered(1)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START, 0n, 0n);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Refunded);
+
+      await escrow.connect(client).createTask(agent.address, AMOUNT, CRITERIA, METADATA);
+      await increasePastDeliveryDeadline();
+      await escrow.connect(client).refundIfUndelivered(2);
+      await expect(escrow.connect(client).refundIfUndelivered(2)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+      await expect(escrow.connect(agent).refundFailedTask(2)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+      await expectBalances(usdc, escrow, client, agent, CLIENT_START, 0n, 0n);
+      expect(await escrow.getTaskStatus(2)).to.equal(Status.Refunded);
     });
   });
 });
