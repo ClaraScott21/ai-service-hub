@@ -91,8 +91,8 @@ describe("LLM provider selection", () => {
     assert.equal(getLlmProvider(), null);
   });
 
-  it("defaults GEMINI_MODEL to gemini-2.5-flash", () => {
-    assert.equal(getGeminiModel(), "gemini-2.5-flash");
+  it("defaults GEMINI_MODEL to gemini-3.5-flash-lite", () => {
+    assert.equal(getGeminiModel(), "gemini-3.5-flash-lite");
     process.env.GEMINI_MODEL = "gemini-2.5-pro";
     assert.equal(getGeminiModel(), "gemini-2.5-pro");
   });
@@ -202,7 +202,7 @@ describe("Gemini generateContent client", () => {
     assert.equal(calls.length, 1);
     assert.equal(
       calls[0].url,
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
     );
     const headers = new Headers(calls[0].init?.headers);
     assert.equal(headers.get("x-goog-api-key"), "test-gemini-key");

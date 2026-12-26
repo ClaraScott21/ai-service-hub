@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { hashAcceptanceCriteria } from "../src/hash";
+import { ORCHESTRATOR_SYSTEM_PROMPT } from "../src/orchestrator";
 import { setLlmClientForTests } from "../src/services/llm";
-import { CLIENT, installMocks, startTestServer } from "./helpers";
+import { CLIENT, installMocks, mockPlan, startTestServer } from "./helpers";
 
 describe("POST /api/tasks/plan", () => {
   let server: Awaited<ReturnType<typeof startTestServer>>;
@@ -65,6 +66,61 @@ describe("POST /api/tasks/plan", () => {
       hashAcceptanceCriteria(result.body.task.acceptanceCriteria)
     );
     assert.match(result.body.task.acceptanceCriteriaHash, /^0x[a-f0-9]{64}$/);
+    assert.ok(result.body.task.acceptanceCriteria.startsWith("Working cart and checkout."));
+  });
+
+  it("sends verifiable-criteria instructions and normalizes AI-added items", async () => {
+    let capturedSystem = "";
+    setLlmClientForTests({
+      async completeJson(system: string) {
+        capturedSystem = system;
+        return {
+          ...mockPlan,
+          acceptanceCriteria: [
+            "Working cart and checkout.",
+            "The website looks good and is user-friendly.",
+            "The layout is responsive and modern.",
+            "Cart updates item quantity and subtotal immediately when adding/removing a product",
+            "Submitting the checkout form displays an order confirmation summary",
+            "The catalog page lists at least one product with a visible price",
+            "Removing a cart item decreases the cart count by one",
+            "The checkout form requires a shipping address before submit",
+          ].join("\n"),
+        };
+      },
+    });
+
+    const clientCriteria = "Working cart and checkout.";
+    const result = await server.request("/api/tasks/plan", {
+      method: "POST",
+      body: JSON.stringify({
+        clientWallet: CLIENT,
+        description: "Build a shoe store",
+        budgetUsdc: "10000000",
+        acceptanceCriteria: clientCriteria,
+      }),
+    });
+
+    installMocks();
+
+    assert.equal(result.status, 201);
+    assert.equal(capturedSystem, ORCHESTRATOR_SYSTEM_PROMPT);
+    assert.match(capturedSystem, /objectively verifiable/);
+    assert.match(capturedSystem, /looks good/);
+    assert.ok(result.body.task.acceptanceCriteria.startsWith(clientCriteria));
+    assert.match(
+      result.body.task.acceptanceCriteria,
+      /Cart updates item quantity and subtotal immediately when adding\/removing a product/
+    );
+    assert.doesNotMatch(
+      result.body.task.acceptanceCriteria,
+      /looks good|user-friendly|responsive and modern/i
+    );
+    assert.doesNotMatch(result.body.task.acceptanceCriteria, /shipping address/);
+    assert.equal(
+      result.body.task.acceptanceCriteriaHash,
+      hashAcceptanceCriteria(result.body.task.acceptanceCriteria)
+    );
   });
 
   it("rejects a quote above budget", async () => {
