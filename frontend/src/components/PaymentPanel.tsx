@@ -1,11 +1,11 @@
 import type { TaskRecord } from "@shared/types";
-import { CHAIN_CONFIG } from "@shared/types";
 import { ESCROW_ADDRESS } from "../config/escrow";
 import { usePayment } from "../hooks/usePayment";
 import { useWallet } from "../hooks/useWallet";
 import { formatUsdcPrice } from "../lib/format";
 import type { PaymentStep } from "../lib/payment";
 import { ErrorMessage } from "./ErrorMessage";
+import { ExplorerLink } from "./ExplorerLink";
 
 const STEP_TEXT: Record<PaymentStep, string> = {
   checking: "Checking your wallet and any earlier payment…",
@@ -13,19 +13,6 @@ const STEP_TEXT: Record<PaymentStep, string> = {
   creating: "Step 2 of 3: lock the USDC in the escrow. Check your wallet…",
   confirming: "Step 3 of 3: waiting for the network and the backend to confirm…",
 };
-
-function ExplorerLink({ path, children }: { path: string; children: string }) {
-  return (
-    <a
-      className="break-all text-cyan-400 underline"
-      href={`${CHAIN_CONFIG.explorerUrl}/${path}`}
-      target="_blank"
-      rel="noreferrer"
-    >
-      {children}
-    </a>
-  );
-}
 
 export function PaymentPanel({
   task,

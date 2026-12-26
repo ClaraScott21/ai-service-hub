@@ -15,6 +15,7 @@ import type { Address, Hex, TaskRecord } from "@shared/types";
 import { CHAIN_CONFIG, TaskStatus } from "@shared/types";
 import { api, ApiRequestError } from "../api/client";
 import { ESCROW_ABI, ESCROW_ADDRESS, metadataUriFor } from "../config/escrow";
+import { freshFees } from "./fees";
 import { formatUsdc } from "./format";
 
 const chainId = CHAIN_CONFIG.chainId;
@@ -79,9 +80,13 @@ async function findPaymentOnChain(config: Config, task: TaskRecord): Promise<Hex
     fromBlock: latest > SEARCH_BLOCKS ? latest - SEARCH_BLOCKS : 0n,
     toBlock: "latest",
   });
-  const metadataUri = metadataUriFor(task);
-  return logs.find((log) => (log.args as unknown as TaskCreatedArgs).metadataUri === metadataUri)
-    ?.transactionHash;
+  // Match the task ID, not the full link. The web address in the link can be different
+  // if the client paid on another address of this app.
+  const linkEnd = `/preview/${task.id}/`;
+  return logs.find((log) => {
+    const { metadataUri } = log.args as unknown as TaskCreatedArgs;
+    return metadataUri.endsWith(linkEnd) || metadataUri === metadataUriFor(task);
+  })?.transactionHash;
 }
 
 async function approveUsdc(
@@ -107,6 +112,7 @@ async function approveUsdc(
     abi: erc20Abi,
     functionName: "approve",
     args: [ESCROW_ADDRESS, amount],
+    ...(await freshFees(client)),
   });
   onApproveTx(hash);
   const receipt = await client.waitForTransactionReceipt({ hash, timeout: RECEIPT_TIMEOUT_MS });
@@ -231,7 +237,7 @@ export async function payForTask({
     } as const;
     // Finds contract errors before the wallet asks the client to pay.
     await simulateContract(config, createTask);
-    createTx = await writeContract(config, createTask);
+    createTx = await writeContract(config, { ...createTask, ...(await freshFees(client)) });
   }
 
   setCreateTx(createTx);
