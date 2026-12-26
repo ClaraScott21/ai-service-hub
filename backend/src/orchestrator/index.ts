@@ -13,7 +13,7 @@ import { hashAcceptanceCriteria } from "../hash";
 import { llmClient } from "../services/llm";
 import { flushPersistence } from "../persist";
 import { taskStore } from "../store/memory";
-import { requireAddress, requireString, requireUsdcAmount } from "../validation";
+import { requireAddress, requireBoundedString, requireString, requireUsdcAmount } from "../validation";
 
 interface LlmSubtask {
   assignedAgent?: unknown;
@@ -164,9 +164,9 @@ export function parsePlanRequest(body: unknown): PlanTaskRequest {
   const input = body as Record<string, unknown>;
   return {
     clientWallet: requireAddress(input.clientWallet, "clientWallet"),
-    description: requireString(input.description, "description"),
+    description: requireBoundedString(input.description, "description", 2000),
     budgetUsdc: requireUsdcAmount(input.budgetUsdc, "budgetUsdc"),
-    acceptanceCriteria: requireString(input.acceptanceCriteria, "acceptanceCriteria"),
+    acceptanceCriteria: requireBoundedString(input.acceptanceCriteria, "acceptanceCriteria", 4000),
   };
 }
 

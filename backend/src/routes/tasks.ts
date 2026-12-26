@@ -17,6 +17,7 @@ import { parsePlanRequest, planTask } from "../orchestrator";
 import { chainVerifier } from "../services/chain";
 import { pinataClient } from "../services/pinata";
 import { flushPersistence } from "../persist";
+import { issueTaskAccessToken, requireTaskAccess } from "../taskAccess";
 import { markTaskReleased, syncTaskFromChain } from "../services/sync";
 import { reputationStore } from "../store/reputation";
 import { taskStore } from "../store/memory";
@@ -54,6 +55,9 @@ tasksRouter.post(
   asyncHandler(async (req, res) => {
     const request = parsePlanRequest(req.body);
     const task = await planTask(request);
+    const accessToken = issueTaskAccessToken(task.id);
+    await flushPersistence();
+    res.setHeader("X-Task-Access-Token", accessToken);
     res.status(201).json({ task });
   })
 );
@@ -64,6 +68,7 @@ tasksRouter.post(
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
     const task = getTaskOrThrow(taskId);
+    requireTaskAccess(req, taskId);
 
     const body = req.body as Partial<ConfirmFundedRequest>;
     const payload: ConfirmFundedRequest = {
@@ -142,10 +147,7 @@ tasksRouter.get(
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
     const task = getTaskOrThrow(taskId);
-    const clientWallet = typeof req.query.clientWallet === "string" ? req.query.clientWallet : "";
-    if (!clientWallet || clientWallet.toLowerCase() !== task.clientWallet.toLowerCase()) {
-      throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
-    }
+    requireTaskAccess(req, taskId);
     await syncTaskFromChain(task);
     await flushPersistence();
     res.json(taskResponse(taskId));
@@ -156,6 +158,7 @@ tasksRouter.post(
   "/tasks/:id/approve",
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
+    requireTaskAccess(req, taskId);
     let task = await syncTaskFromChain(getTaskOrThrow(taskId));
     if (task.status === TaskStatus.Released) {
       res.json({ task });
@@ -199,6 +202,7 @@ tasksRouter.post(
   "/tasks/:id/dispute",
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
+    requireTaskAccess(req, taskId);
     let task = await syncTaskFromChain(getTaskOrThrow(taskId));
     if (task.status !== TaskStatus.Submitted && task.status !== TaskStatus.Approved) {
       throw new HttpError(409, "INVALID_STATUS", "Only submitted tasks can be disputed");
@@ -271,6 +275,7 @@ tasksRouter.post(
   "/tasks/:id/ruling",
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
+    requireTaskAccess(req, taskId);
     const task = getTaskOrThrow(taskId);
     if (task.status !== TaskStatus.Disputed) {
       throw new HttpError(409, "INVALID_STATUS", "Only disputed tasks can record a ruling");

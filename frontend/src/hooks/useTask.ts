@@ -10,7 +10,7 @@ export function useTask(taskId: string | null) {
   const wallet = useWallet();
   return useQuery({
     queryKey: [...taskQueryKey(taskId), wallet.address ?? null],
-    queryFn: async () => (await api.getTask(taskId!, wallet.address!)).task,
+    queryFn: async () => (await api.getTask(taskId!)).task,
     enabled: taskId !== null && Boolean(wallet.address),
     // Agents start after payment, so keep the shown status fresh while they work.
     refetchInterval: ({ state }) =>

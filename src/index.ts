@@ -4,12 +4,14 @@ import { getPort } from "../backend/src/config";
 import { loadDatabaseSnapshot, restoreGeneratedFiles } from "../backend/src/persist";
 import { taskStore } from "../backend/src/store/memory";
 import { reputationStore } from "../backend/src/store/reputation";
+import { replaceTaskAccessHashes } from "../backend/src/taskAccess";
 
 const snapshot = await loadDatabaseSnapshot();
 if (snapshot) {
   taskStore.replaceAll(snapshot.tasks, snapshot.messages);
   reputationStore.replaceAll(snapshot.scores);
   restoreGeneratedFiles(snapshot.files);
+  replaceTaskAccessHashes(snapshot.accessHashes);
 }
 
 const app = createApp();

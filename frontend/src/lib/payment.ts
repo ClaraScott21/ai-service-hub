@@ -138,7 +138,7 @@ async function confirmWithBackend(
       return response.task;
     } catch (error) {
       // The backend may have saved the payment even if its answer was lost.
-      const saved = await api.getTask(task.id, task.clientWallet).catch(() => null);
+      const saved = await api.getTask(task.id).catch(() => null);
       if (saved?.task.fundTxHash?.toLowerCase() === txHash.toLowerCase()) return saved.task;
       const isBehind = error instanceof ApiRequestError && error.code === "TX_NOT_FOUND";
       if (!isBehind || attempt >= 3) throw error;

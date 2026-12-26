@@ -1,3 +1,4 @@
+import { saveTaskAccessToken, taskAccessHeaders } from "../lib/taskAccess";
 import type {
   ApiError,
   ApproveTaskRequest,
@@ -29,7 +30,7 @@ export class ApiRequestError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit): Promise<{ body: T; headers: Headers }> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
@@ -56,39 +57,50 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       apiError.details
     );
   }
-  return body as T;
+  return { body: body as T, headers: response.headers };
+}
+
+async function requestBody<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await request<T>(path, init)).body;
 }
 
 export const api = {
-  health: () => request<HealthResponse>("/api/health"),
-  listAgents: () => request<ListAgentsResponse>("/api/agents"),
-  planTask: (payload: PlanTaskRequest) =>
-    request<PlanTaskResponse>("/api/tasks/plan", {
+  health: () => requestBody<HealthResponse>("/api/health"),
+  listAgents: () => requestBody<ListAgentsResponse>("/api/agents"),
+  planTask: async (payload: PlanTaskRequest) => {
+    const result = await request<PlanTaskResponse>("/api/tasks/plan", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
+    });
+    saveTaskAccessToken(result.body.task.id, result.headers.get("X-Task-Access-Token"));
+    return result.body;
+  },
   confirmFunded: (taskId: string, payload: ConfirmFundedRequest) =>
-    request<ConfirmFundedResponse>(`/api/tasks/${taskId}/confirm-funded`, {
+    requestBody<ConfirmFundedResponse>(`/api/tasks/${taskId}/confirm-funded`, {
       method: "POST",
+      headers: taskAccessHeaders(taskId),
       body: JSON.stringify(payload),
     }),
-  getTask: (taskId: string, clientWallet: string) =>
-    request<GetTaskResponse>(
-      `/api/tasks/${taskId}?clientWallet=${encodeURIComponent(clientWallet)}`
-    ),
+  getTask: (taskId: string) =>
+    requestBody<GetTaskResponse>(`/api/tasks/${taskId}`, {
+      headers: taskAccessHeaders(taskId),
+    }),
   approveTask: (taskId: string, payload: ApproveTaskRequest) =>
-    request<ApproveTaskResponse>(`/api/tasks/${taskId}/approve`, {
+    requestBody<ApproveTaskResponse>(`/api/tasks/${taskId}/approve`, {
       method: "POST",
+      headers: taskAccessHeaders(taskId),
       body: JSON.stringify(payload),
     }),
   disputeTask: (taskId: string, payload: DisputeTaskRequest) =>
-    request<DisputeTaskResponse>(`/api/tasks/${taskId}/dispute`, {
+    requestBody<DisputeTaskResponse>(`/api/tasks/${taskId}/dispute`, {
       method: "POST",
+      headers: taskAccessHeaders(taskId),
       body: JSON.stringify(payload),
     }),
   recordRuling: (taskId: string, payload: RulingTaskRequest) =>
-    request<RulingTaskResponse>(`/api/tasks/${taskId}/ruling`, {
+    requestBody<RulingTaskResponse>(`/api/tasks/${taskId}/ruling`, {
       method: "POST",
+      headers: taskAccessHeaders(taskId),
       body: JSON.stringify(payload),
     }),
 };

@@ -3,6 +3,7 @@ import { getPort } from "./config";
 import { loadDatabaseSnapshot, restoreGeneratedFiles } from "./persist";
 import { taskStore } from "./store/memory";
 import { reputationStore } from "./store/reputation";
+import { replaceTaskAccessHashes } from "./taskAccess";
 
 const port = getPort();
 const host = process.env.HOST || "0.0.0.0";
@@ -13,6 +14,7 @@ async function main() {
     taskStore.replaceAll(snapshot.tasks, snapshot.messages);
     reputationStore.replaceAll(snapshot.scores);
     restoreGeneratedFiles(snapshot.files);
+    replaceTaskAccessHashes(snapshot.accessHashes);
   }
   const app = createApp();
   app.listen(port, host, () => {

@@ -6,6 +6,7 @@ import { setChainVerifierForTests, type ChainVerifier } from "../src/services/ch
 import { setLlmClientForTests, type LlmClient } from "../src/services/llm";
 import { setPinataClientForTests, type PinataClient } from "../src/services/pinata";
 import { taskStore } from "../src/store/memory";
+import { resetTaskAccessForTests } from "../src/taskAccess";
 import { reputationStore } from "../src/store/reputation";
 import {
   EscrowTaskStatus,
@@ -39,6 +40,7 @@ export function installMocks(options?: {
   taskStore.resetForTests();
   reputationStore.resetForTests();
   resetPlanRateLimitForTests();
+  resetTaskAccessForTests();
   setLlmClientForTests(
     options?.llm || {
       async completeJson() {
@@ -141,19 +143,26 @@ export async function startTestServer() {
   const { port } = server.address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${port}`;
 
+  const accessTokens = new Map<string, string>();
+
   async function request(path: string, init?: RequestInit) {
     const method = (init?.method || "GET").toUpperCase();
-    const taskGet = path.match(/^\/api\/tasks\/([^/?]+)$/);
-    const urlPath =
-      method === "GET" && taskGet && !path.includes("clientWallet=")
-        ? `${path}?clientWallet=${CLIENT}`
-        : path;
-    const response = await fetch(`${baseUrl}${urlPath}`, {
-      headers: { "content-type": "application/json", ...(init?.headers || {}) },
+    const taskMatch = path.match(/^\/api\/tasks\/([^/?]+)/);
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      ...((init?.headers as Record<string, string> | undefined) || {}),
+    };
+    if (taskMatch && accessTokens.has(taskMatch[1]) && !headers["x-task-access-token"]) {
+      headers["x-task-access-token"] = accessTokens.get(taskMatch[1])!;
+    }
+    const response = await fetch(`${baseUrl}${path}`, {
       ...init,
+      headers,
     });
     const text = await response.text();
     const body = text ? JSON.parse(text) : null;
+    const issued = response.headers.get("x-task-access-token");
+    if (issued && body?.task?.id) accessTokens.set(body.task.id, issued);
     return { status: response.status, body, headers: response.headers };
   }
 
