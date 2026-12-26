@@ -111,6 +111,7 @@ function findBackendRoot() {
 }
 var BACKEND_ROOT = findBackendRoot();
 import_dotenv.default.config({ path: import_path.default.resolve(BACKEND_ROOT, ".env") });
+if (process.env.NODE_TEST_CONTEXT) delete process.env.MOCK_LLM;
 function resolveWritableRoot(preferred, tmpName) {
   try {
     import_fs.default.mkdirSync(preferred, { recursive: true });
@@ -190,6 +191,31 @@ function getLlmProvider() {
   if (getGrokApiKey()) return "grok";
   if (getGeminiApiKey()) return "gemini";
   return null;
+}
+function isLocalUrl(value) {
+  if (!value?.trim()) return true;
+  try {
+    return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(value.trim()).hostname);
+  } catch {
+    return false;
+  }
+}
+function isMockLlmRequested() {
+  return process.env.MOCK_LLM?.trim().toLowerCase() === "true";
+}
+function mockLlmBlockedReason() {
+  if (process.env.NODE_ENV === "production") return "NODE_ENV is production";
+  const host = ["VERCEL", "RENDER", "RAILWAY_ENVIRONMENT", "FLY_APP_NAME", "DYNO", "K_SERVICE"].find(
+    (name) => process.env[name]
+  );
+  if (host) return `this is a hosted server (${host} is set)`;
+  for (const name of ["PUBLIC_BASE_URL", "FRONTEND_ORIGIN", "DATABASE_URL"]) {
+    if (!isLocalUrl(process.env[name])) return `${name} is not on localhost`;
+  }
+  return null;
+}
+function isMockLlmEnabled() {
+  return isMockLlmRequested() && mockLlmBlockedReason() === null;
 }
 function getPinataJwt() {
   const value = process.env.PINATA_JWT?.trim();
@@ -533,6 +559,12 @@ var import_path3 = __toESM(require("path"));
 var ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
 var TX_HASH_RE = /^0x[a-fA-F0-9]{64}$/;
 var USDC_RE = /^[0-9]+$/;
+function jsonObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  return value;
+}
 function requireString(value, field) {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new HttpError(400, "INVALID_REQUEST", `${field} is required`);
@@ -1121,7 +1153,7 @@ var BASE_AGENTS = [
     description: "Builds a custom interactive website for the client's task, including listings, forms, cart, or other requested UI.",
     category: "frontend" /* Frontend */,
     capabilities: ["ui", "website", "interactive"],
-    priceUsdc: "2000000",
+    priceUsdc: "20000",
     walletAddress: agentWallet
   },
   {
@@ -1130,7 +1162,7 @@ var BASE_AGENTS = [
     description: "Produces a custom logo, brand identity, and stylesheet for the client's task.",
     category: "design" /* Design */,
     capabilities: ["logo", "branding", "styling"],
-    priceUsdc: "1000000",
+    priceUsdc: "10000",
     walletAddress: agentWallet
   },
   {
@@ -1139,7 +1171,7 @@ var BASE_AGENTS = [
     description: "Writes domain-specific data and client-side state logic for the client's task.",
     category: "backend" /* Backend */,
     capabilities: ["data", "state", "client-logic"],
-    priceUsdc: "2000000",
+    priceUsdc: "20000",
     walletAddress: agentWallet
   },
   {
@@ -1148,7 +1180,7 @@ var BASE_AGENTS = [
     description: "Checks that generated website files exist, parse cleanly, and match the acceptance criteria.",
     category: "testing" /* Testing */,
     capabilities: ["verification", "preview", "acceptance-criteria"],
-    priceUsdc: "1000000",
+    priceUsdc: "10000",
     walletAddress: agentWallet
   }
 ];
@@ -1876,6 +1908,225 @@ function nowMs() {
   return Date.now();
 }
 
+// backend/src/services/test-ai-label.ts
+var TEST_AI_LABEL = "TEST AI";
+function labelTestAi(text) {
+  if (!isMockLlmEnabled() || text.startsWith(TEST_AI_LABEL)) return text;
+  return `${TEST_AI_LABEL}: ${text}`;
+}
+
+// backend/src/services/mock-llm.ts
+function briefOf(user) {
+  let parsed = {};
+  try {
+    parsed = JSON.parse(user);
+  } catch {
+  }
+  const text = (value) => typeof value === "string" ? value : "";
+  return {
+    description: text(parsed.description),
+    acceptanceCriteria: text(parsed.acceptanceCriteria)
+  };
+}
+var QUESTIONS = {
+  needsClarification: true,
+  reason: `${TEST_AI_LABEL}: fixed questions. No AI model read your task.`,
+  questions: [
+    {
+      id: "test-features",
+      question: `${TEST_AI_LABEL}: Which features do you want?`,
+      multiSelect: true,
+      options: [
+        { title: "Product list", description: "Shows each item with its name and price." },
+        { title: "Cart", description: "Visitors can add items and change the quantity." },
+        { title: "Checkout", description: "Visitors get an order confirmation." }
+      ]
+    },
+    {
+      id: "test-visitors",
+      question: `${TEST_AI_LABEL}: Who will use the site?`,
+      multiSelect: false,
+      options: [
+        { title: "Local customers", description: "People who live near the business." },
+        { title: "Online customers", description: "People who order from anywhere." },
+        { title: "Tourists", description: "People who visit for a short time." }
+      ]
+    }
+  ]
+};
+var PLAN = {
+  summary: `${TEST_AI_LABEL}: fixed plan. No AI model read the task.`,
+  selectedAgents: ["backend_agent", "frontend_agent", "design_agent", "testing_agent"],
+  subtasks: [
+    {
+      assignedAgent: "backend_agent",
+      description: `${TEST_AI_LABEL}: write sample items and the cart logic`
+    },
+    {
+      assignedAgent: "frontend_agent",
+      description: `${TEST_AI_LABEL}: build a sample page with items, search, cart and checkout`
+    },
+    {
+      assignedAgent: "design_agent",
+      description: `${TEST_AI_LABEL}: make a sample logo and styles`
+    },
+    {
+      assignedAgent: "testing_agent",
+      description: `${TEST_AI_LABEL}: run the normal file checks on the sample site`
+    }
+  ],
+  acceptanceCriteria: [
+    `1. ${TEST_AI_LABEL}: each item shows its name and price`,
+    `2. ${TEST_AI_LABEL}: checkout shows an order confirmation`
+  ].join("\n")
+};
+var DESIGN = {
+  brandName: `${TEST_AI_LABEL} sample site`,
+  tagline: "Made by the local test mode, not by an AI model",
+  palette: {
+    ink: "#0f172a",
+    accent: "#0f766e",
+    background: "#f8fafc",
+    card: "#ffffff",
+    muted: "#475569"
+  },
+  stylesCss: `body { margin: 0; font-family: system-ui, sans-serif; background: #f8fafc; color: #0f172a; }
+.test-ai { margin: 0; padding: 12px 16px; background: #facc15; color: #000; font-weight: 700; text-align: center; }
+header, main { max-width: 900px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+.card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 16px; margin: 0 0 16px; }
+.request { white-space: pre-wrap; overflow-wrap: anywhere; color: #475569; }
+button { background: #0f766e; color: #ffffff; border: 0; border-radius: 8px; padding: 10px 14px; cursor: pointer; }
+input { padding: 10px; border: 1px solid #94a3b8; border-radius: 8px; max-width: 100%; box-sizing: border-box; }`,
+  logoSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 48" width="160" height="48" role="img" aria-label="${TEST_AI_LABEL}"><rect width="160" height="48" rx="10" fill="#facc15"/><text x="80" y="31" text-anchor="middle" font-family="sans-serif" font-size="20" font-weight="700" fill="#000000">${TEST_AI_LABEL}</text></svg>`
+};
+function backendOutput(user) {
+  const brief = briefOf(user);
+  return {
+    data: {
+      title: `${TEST_AI_LABEL} sample site`,
+      notice: `${TEST_AI_LABEL}: sample content. No AI model made this site.`,
+      // Shown on the page as the request, not as a promise that the site does it.
+      request: brief.description,
+      requestedCriteria: brief.acceptanceCriteria,
+      items: [1, 2, 3, 4].map((number) => ({
+        id: `test-item-${number}`,
+        name: `${TEST_AI_LABEL} item ${number}`,
+        priceUsd: number * 5,
+        description: "Sample item from the local test mode."
+      }))
+    },
+    storeJs: `window.SiteStore = (function () {
+  var cart = {};
+  return {
+    cart: cart,
+    add: function (id) { cart[id] = (cart[id] || 0) + 1; },
+    setQuantity: function (id, quantity) { if (quantity > 0) cart[id] = quantity; else delete cart[id]; },
+    remove: function (id) { delete cart[id]; },
+    total: function (items) { return items.reduce(function (sum, item) { return sum + item.priceUsd * (cart[item.id] || 0); }, 0); },
+    canCheckout: function () { return Object.keys(cart).length > 0; },
+    clear: function () { Object.keys(cart).forEach(function (id) { delete cart[id]; }); }
+  };
+})();`
+  };
+}
+var FRONTEND = {
+  indexHtml: `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${TEST_AI_LABEL} sample site</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <p class="test-ai">${TEST_AI_LABEL}: this is a fixed sample site from the local test mode. No AI model made it.</p>
+  <header><img src="./logo.svg" alt="${TEST_AI_LABEL} logo"><h1>Sample site</h1></header>
+  <main>
+    <section class="card"><h2>What the client asked for</h2><p class="request" id="request"></p><h3>Requested criteria</h3><p class="request" id="criteria"></p></section>
+    <p><label>Search items <input id="search" type="search"></label></p>
+    <section class="grid" id="items" aria-label="Items"></section>
+    <section class="card"><h2>Cart</h2><div id="cart"></div><p>Total: <strong id="total"></strong></p>
+      <form id="checkout"><label>Name <input id="name" required></label> <button type="submit">Checkout</button></form>
+      <p id="confirmation" role="status"></p>
+    </section>
+  </main>
+  <script src="./store.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>`,
+  appJs: `(function () {
+  var store = window.SiteStore, items = [];
+  function byId(id) { return document.getElementById(id); }
+  function make(tag, text) { var node = document.createElement(tag); node.textContent = text; return node; }
+  function showItems() {
+    var search = byId("search").value.toLowerCase();
+    byId("items").replaceChildren.apply(byId("items"), items.filter(function (item) {
+      return item.name.toLowerCase().includes(search);
+    }).map(function (item) {
+      var card = make("article", ""), button = make("button", "Add to cart");
+      card.className = "card";
+      button.type = "button";
+      button.addEventListener("click", function () { store.add(item.id); showCart(); });
+      card.append(make("h3", item.name), make("p", item.description), make("p", "$" + item.priceUsd), button);
+      return card;
+    }));
+  }
+  function showCart() {
+    var rows = items.filter(function (item) { return store.cart[item.id]; }).map(function (item) {
+      var row = make("p", item.name + " "), input = make("input", "");
+      input.type = "number"; input.min = "0"; input.value = store.cart[item.id];
+      input.setAttribute("aria-label", "Quantity of " + item.name);
+      input.addEventListener("change", function () { store.setQuantity(item.id, Math.floor(Number(input.value)) || 0); showCart(); });
+      row.append(input);
+      return row;
+    });
+    byId("cart").replaceChildren.apply(byId("cart"), rows.length ? rows : [make("p", "The cart is empty.")]);
+    byId("total").textContent = "$" + store.total(items);
+  }
+  byId("search").addEventListener("input", showItems);
+  byId("checkout").addEventListener("submit", function (event) {
+    event.preventDefault();
+    if (!store.canCheckout()) { byId("confirmation").textContent = "Add an item first."; return; }
+    byId("confirmation").textContent = "${TEST_AI_LABEL} order confirmation for " + byId("name").value + ". Total $" + store.total(items) + ". Nothing was sold.";
+    store.clear();
+    showCart();
+  });
+  fetch("./data.json").then(function (response) { return response.json(); }).then(function (data) {
+    items = data.items;
+    byId("request").textContent = data.request;
+    byId("criteria").textContent = data.requestedCriteria;
+    showItems();
+    showCart();
+  });
+})();`
+};
+function testingOutput(user) {
+  let criteria;
+  try {
+    criteria = JSON.parse(user).acceptanceCriteria;
+  } catch {
+    criteria = [];
+  }
+  return {
+    criteria: (Array.isArray(criteria) ? criteria : []).map((criterion) => ({
+      criterion,
+      ok: false,
+      detail: `${TEST_AI_LABEL}: not checked. The test mode cannot judge these files.`
+    }))
+  };
+}
+async function mockLlmResponse(system, user) {
+  if (system.startsWith("You help a client clarify a software task")) return QUESTIONS;
+  if (system.startsWith("You are the AgentTrust Orchestrator")) return PLAN;
+  if (system.startsWith("You are the AgentTrust Design Agent")) return DESIGN;
+  if (system.startsWith("You are the AgentTrust Backend Agent")) return backendOutput(user);
+  if (system.startsWith("You are the AgentTrust Frontend Agent")) return FRONTEND;
+  if (system.startsWith("You are the AgentTrust Testing Agent")) return testingOutput(user);
+  throw new HttpError(500, "TEST_AI_UNKNOWN_PROMPT", `${TEST_AI_LABEL} has no answer for this prompt`);
+}
+
 // backend/src/services/llm.ts
 var overrideClient = null;
 function extractJson(text) {
@@ -1973,48 +2224,67 @@ function parseGeminiResponse(body) {
   }
   return extractJson(text);
 }
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+var RETRYABLE_GEMINI_STATUSES = /* @__PURE__ */ new Set([429, 500, 502, 503, 504]);
+var GEMINI_RETRY_DELAYS_MS = [4e3, 8e3, 12e3];
 async function callGemini(system, user) {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
     throw new HttpError(503, "LLM_NOT_CONFIGURED", "GEMINI_API_KEY is not set in backend/.env");
   }
   const model = getGeminiModel();
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const payload = JSON.stringify({
+    systemInstruction: {
+      parts: [{ text: system }]
+    },
+    contents: [
+      {
+        role: "user",
+        parts: [{ text: user }]
+      }
+    ],
+    generationConfig: {
+      temperature: 0,
+      responseMimeType: "application/json"
+    }
+  });
+  let lastStatus = 0;
+  for (let attempt = 0; attempt <= GEMINI_RETRY_DELAYS_MS.length; attempt += 1) {
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "x-goog-api-key": apiKey
       },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: system }]
-        },
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: user }]
-          }
-        ],
-        generationConfig: {
-          temperature: 0,
-          responseMimeType: "application/json"
-        }
-      })
+      body: payload
+    });
+    if (response.ok) {
+      return parseGeminiResponse(await response.json());
     }
-  );
-  if (!response.ok) {
-    await response.text();
-    throw new HttpError(502, "LLM_REQUEST_FAILED", "Gemini API request failed", {
+    lastStatus = response.status;
+    const errText = await response.text().catch(() => "");
+    if (RETRYABLE_GEMINI_STATUSES.has(response.status) && attempt < GEMINI_RETRY_DELAYS_MS.length) {
+      const waitMs = GEMINI_RETRY_DELAYS_MS[attempt];
+      console.warn(`[llm] Gemini HTTP ${response.status} on ${model}; retrying in ${waitMs}ms...`);
+      await sleep(waitMs);
+      continue;
+    }
+    console.error(`[llm] Gemini HTTP ${response.status} on ${model}: ${errText.slice(0, 300)}`);
+    throw new HttpError(502, "LLM_REQUEST_FAILED", `Gemini API request failed (HTTP ${response.status})`, {
       status: response.status
     });
   }
-  return parseGeminiResponse(await response.json());
+  throw new HttpError(502, "LLM_REQUEST_FAILED", `Gemini API request failed (HTTP ${lastStatus})`, {
+    status: lastStatus
+  });
 }
 var llmClient = {
   async completeJson(system, user) {
     if (overrideClient) return overrideClient.completeJson(system, user);
+    if (isMockLlmEnabled()) return mockLlmResponse(system, user);
     const provider = getLlmProvider();
     if (!provider) {
       throw new HttpError(
@@ -3669,6 +3939,25 @@ function publicClient() {
     transport: (0, import_viem3.http)(getRpcUrl())
   });
 }
+function bufferedMaxFeePerGas(baseFeePerGas, estimatedMaxFeePerGas) {
+  const doubledBase = baseFeePerGas * 2n;
+  const doubledEstimate = estimatedMaxFeePerGas * 2n;
+  return doubledEstimate > doubledBase ? doubledEstimate : doubledBase;
+}
+async function submitWorkFees(client) {
+  const [block, estimatedFees, maxPriorityFeePerGas] = await Promise.all([
+    client.getBlock({ blockTag: "latest" }),
+    client.estimateFeesPerGas().catch(() => null),
+    client.estimateMaxPriorityFeePerGas().catch(() => 0n)
+  ]);
+  const baseFeePerGas = block.baseFeePerGas ?? 0n;
+  const estimatedMaxFeePerGas = estimatedFees?.maxFeePerGas ?? baseFeePerGas + maxPriorityFeePerGas;
+  const maxFeePerGas = bufferedMaxFeePerGas(baseFeePerGas, estimatedMaxFeePerGas);
+  return {
+    maxFeePerGas: maxFeePerGas > 0n ? maxFeePerGas : estimatedMaxFeePerGas || 1n,
+    maxPriorityFeePerGas: maxPriorityFeePerGas > maxFeePerGas && maxFeePerGas > 0n ? maxFeePerGas : maxPriorityFeePerGas
+  };
+}
 async function requireSuccessfulReceipt(txHash) {
   const client = publicClient();
   const chainId = await client.getChainId();
@@ -3989,11 +4278,14 @@ var liveVerifier = {
       chain: import_chains.arbitrumSepolia,
       transport: (0, import_viem3.http)(getRpcUrl())
     });
+    const fees = await submitWorkFees(publicClient());
     const hash = await wallet.writeContract({
       address: input.escrowAddress,
       abi: artifact.abi,
       functionName: "submitWork",
-      args: [BigInt(input.onChainTaskId), input.deliverableUri]
+      args: [BigInt(input.onChainTaskId), input.deliverableUri],
+      maxFeePerGas: fees.maxFeePerGas,
+      maxPriorityFeePerGas: fees.maxPriorityFeePerGas
     });
     const receipt = await publicClient().waitForTransactionReceipt({ hash });
     if (receipt.status !== "success") {
@@ -4026,12 +4318,57 @@ var chainVerifier = {
   }
 };
 
+// backend/src/agents/llm-retry.ts
+var RETRYABLE_LLM_CODES = /* @__PURE__ */ new Set(["LLM_INVALID_OUTPUT", "LLM_INVALID_JSON", "LLM_EMPTY_RESPONSE"]);
+function isRetryableLlmError(error) {
+  return error instanceof HttpError && RETRYABLE_LLM_CODES.has(error.code);
+}
+function llmRetryPrompt(user, error) {
+  const message = error instanceof Error ? error.message : String(error);
+  return `${user}
+
+The previous response failed validation with this exact error:
+${message}
+
+Return corrected JSON only. Fix that validation error immediately.
+Do not include external URLs, CDNs, Google Fonts, or remote @import rules.
+Palette colors must be 3-digit or 6-digit hex values such as #0f172a.`;
+}
+async function completeValidatedJson(system, user, validate) {
+  const attempt = async (prompt) => {
+    const raw = await llmClient.completeJson(system, prompt);
+    return validate(raw);
+  };
+  try {
+    return await attempt(user);
+  } catch (error) {
+    if (!isRetryableLlmError(error)) throw error;
+    return attempt(llmRetryPrompt(user, error));
+  }
+}
+
 // backend/src/agents/messages.ts
-function recordMessage(message) {
+function recordMessage(input) {
+  const message = input.summary ? { ...input, summary: labelTestAi(input.summary) } : input;
   taskStore.appendMessage(message.taskId, message);
   const log = taskStore.getMessages(message.taskId);
   writeTaskFile(message.taskId, "messages.json", JSON.stringify(log, null, 2));
   return message;
+}
+function errorSummary(error) {
+  if (error instanceof Error && error.message.trim()) return error.message;
+  const text = String(error).trim();
+  return text || "Agent failed with an empty error message";
+}
+function recordAgentFailure(taskId, fromAgent, toAgent, error) {
+  recordMessage({
+    taskId,
+    fromAgent,
+    toAgent,
+    action: "deliverable_ready",
+    status: "failed",
+    summary: errorSummary(error)
+  });
 }
 
 // backend/src/agents/site-validate.ts
@@ -4101,6 +4438,47 @@ function assertNoExternalNetworkDeps(source, filename) {
       `${filename} must use relative local assets only; external network URLs are not allowed`
     );
   }
+}
+var REMOTE_FONT_HOST = /fonts\.(?:googleapis|gstatic|google)\.com/i;
+function stripRemoteCssImports(css) {
+  return css.replace(/@import\s+url\(\s*(['"]?)(?:https?:)?\/\/[^'")]+?\1\s*\)\s*;?/gi, "").replace(/@import\s+(['"])(?:https?:)?\/\/[^'"]+\1\s*;?/gi, "");
+}
+function stripRemoteCssUrls(css) {
+  return css.replace(/url\(\s*(['"]?)(?:https?:)?\/\/[^'")]+?\1\s*\)/gi, "none").replace(/url\(\s*(['"]?)\/\/cdn\.[^'")]+?\1\s*\)/gi, "none");
+}
+function stripExternalUrlsInCssComments(css) {
+  return css.replace(
+    /\/\*[\s\S]*?\*\//g,
+    (comment) => comment.replace(/https?:\/\/[^\s*]+/gi, "").replace(/\/\/cdn\.[^\s*]+/gi, "")
+  );
+}
+function sanitizeCss(css) {
+  return stripExternalUrlsInCssComments(stripRemoteCssUrls(stripRemoteCssImports(css)));
+}
+function stripRemoteFontLinkTags(html) {
+  return html.replace(/<link\b[^>]*>/gi, (tag) => REMOTE_FONT_HOST.test(tag) ? "" : tag);
+}
+function sanitizeHtmlStyleBlocks(html) {
+  return html.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, (block) => sanitizeCss(block));
+}
+function sanitizeHtml(html) {
+  return sanitizeHtmlStyleBlocks(stripRemoteCssImports(stripRemoteFontLinkTags(html)));
+}
+function normalizeHexColor(value) {
+  let color = value.trim();
+  if (!color.startsWith("#") && /^[0-9a-f]{3,8}$/i.test(color)) {
+    color = `#${color}`;
+  }
+  if (/^#[0-9a-f]{3}$/i.test(color) || /^#[0-9a-f]{6}$/i.test(color)) {
+    return color;
+  }
+  if (/^#[0-9a-f]{4}$/i.test(color)) {
+    return color.slice(0, 4);
+  }
+  if (/^#[0-9a-f]{8}$/i.test(color)) {
+    return color.slice(0, 7);
+  }
+  return void 0;
 }
 function readTaskText(taskId, relativePath) {
   const filePath = resolveSafeTaskPath(taskId, relativePath);
@@ -4196,41 +4574,51 @@ async function runBackendAgent(taskId) {
     },
     status: "running"
   });
-  const raw = await llmClient.completeJson(
-    BACKEND_AGENT_SYSTEM_PROMPT,
-    JSON.stringify(
-      {
-        ...taskBrief(task),
-        outputFiles: [SITE_FILES.data, SITE_FILES.store]
-      },
-      null,
-      2
-    )
-  );
-  const output = asObject(raw, "Backend Agent output");
-  const data = assertRichData(output.data);
-  const storeJs = requireNonEmptyString(output.storeJs, "storeJs");
-  assertJsSyntax(storeJs, SITE_FILES.store);
-  assertNoExternalNetworkDeps(storeJs, SITE_FILES.store);
-  writeTaskFile(taskId, SITE_FILES.data, JSON.stringify(data, null, 2) + "\n");
-  writeTaskFile(taskId, SITE_FILES.store, storeJs.trim() + "\n");
-  const deliverable = {
-    type: "api",
-    location: `generated/${taskId}/${SITE_FILES.data}`,
-    summary: "Backend Agent wrote domain data.json and client-side store.js for this task.",
-    verified: false
-  };
-  recordMessage({
-    taskId,
-    fromAgent: "backend_agent",
-    toAgent: "orchestrator",
-    action: "deliverable_ready",
-    status: "completed",
-    deliverable,
-    summary: deliverable.summary,
-    evidence: [`generated/${taskId}/${SITE_FILES.data}`, `generated/${taskId}/${SITE_FILES.store}`]
-  });
-  return deliverable;
+  try {
+    const { data, storeJs } = await completeValidatedJson(
+      BACKEND_AGENT_SYSTEM_PROMPT,
+      JSON.stringify(
+        {
+          ...taskBrief(task),
+          outputFiles: [SITE_FILES.data, SITE_FILES.store]
+        },
+        null,
+        2
+      ),
+      (raw) => {
+        const output = asObject(raw, "Backend Agent output");
+        const nextData = assertRichData(output.data);
+        const nextStoreJs = requireNonEmptyString(output.storeJs, "storeJs");
+        assertJsSyntax(nextStoreJs, SITE_FILES.store);
+        assertNoExternalNetworkDeps(nextStoreJs, SITE_FILES.store);
+        return { data: nextData, storeJs: nextStoreJs };
+      }
+    );
+    writeTaskFile(taskId, SITE_FILES.data, JSON.stringify(data, null, 2) + "\n");
+    writeTaskFile(taskId, SITE_FILES.store, storeJs.trim() + "\n");
+    const deliverable = {
+      type: "api",
+      location: `generated/${taskId}/${SITE_FILES.data}`,
+      summary: labelTestAi(
+        "Backend Agent wrote domain data.json and client-side store.js for this task."
+      ),
+      verified: false
+    };
+    recordMessage({
+      taskId,
+      fromAgent: "backend_agent",
+      toAgent: "orchestrator",
+      action: "deliverable_ready",
+      status: "completed",
+      deliverable,
+      summary: deliverable.summary,
+      evidence: [`generated/${taskId}/${SITE_FILES.data}`, `generated/${taskId}/${SITE_FILES.store}`]
+    });
+    return deliverable;
+  } catch (error) {
+    recordAgentFailure(taskId, "backend_agent", "orchestrator", error);
+    throw error;
+  }
 }
 
 // backend/src/agents/design.ts
@@ -4264,12 +4652,25 @@ function requirePalette(value) {
   const next = {};
   for (const key of keys) {
     const color = requireNonEmptyString(palette[key], `palette.${key}`);
-    if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color.trim())) {
+    const normalized = normalizeHexColor(color);
+    if (!normalized) {
       throw invalidLlmOutput(`palette.${key} must be a hex color`);
     }
-    next[key] = color.trim();
+    next[key] = normalized;
   }
   return next;
+}
+function parseDesignAgentOutput(raw) {
+  const output = asObject(raw, "Design Agent output");
+  const brandName = requireNonEmptyString(output.brandName, "brandName");
+  const tagline = requireNonEmptyString(output.tagline, "tagline");
+  const palette = requirePalette(output.palette);
+  const stylesCss = sanitizeCss(requireNonEmptyString(output.stylesCss, "stylesCss"));
+  const logoSvg = requireNonEmptyString(output.logoSvg, "logoSvg");
+  assertSvg(logoSvg);
+  assertNoExternalNetworkDeps(stylesCss, SITE_FILES.styles);
+  assertNoExternalNetworkDeps(logoSvg, SITE_FILES.logo);
+  return { brandName, tagline, palette, stylesCss, logoSvg };
 }
 async function runDesignAgent(taskId, hiredBy) {
   const task = requireTask(taskId);
@@ -4286,65 +4687,64 @@ async function runDesignAgent(taskId, hiredBy) {
     status: "assigned",
     summary: "Frontend Agent subcontracted Design Agent for a custom logo, brand, and styling."
   });
-  const raw = await llmClient.completeJson(
-    DESIGN_AGENT_SYSTEM_PROMPT,
-    JSON.stringify(
-      {
-        ...taskBrief(task),
-        hiredBy,
-        outputFiles: [SITE_FILES.logo, SITE_FILES.styles, SITE_FILES.tokens]
-      },
-      null,
-      2
-    )
-  );
-  const output = asObject(raw, "Design Agent output");
-  const brandName = requireNonEmptyString(output.brandName, "brandName");
-  const tagline = requireNonEmptyString(output.tagline, "tagline");
-  const palette = requirePalette(output.palette);
-  const stylesCss = requireNonEmptyString(output.stylesCss, "stylesCss");
-  const logoSvg = requireNonEmptyString(output.logoSvg, "logoSvg");
-  assertSvg(logoSvg);
-  assertNoExternalNetworkDeps(stylesCss, SITE_FILES.styles);
-  assertNoExternalNetworkDeps(logoSvg, SITE_FILES.logo);
-  writeTaskFile(taskId, SITE_FILES.logo, logoSvg.trim() + "\n");
-  writeTaskFile(taskId, SITE_FILES.styles, stylesCss.trim() + "\n");
-  writeTaskFile(
-    taskId,
-    SITE_FILES.tokens,
-    JSON.stringify(
-      {
-        brandName,
-        tagline,
-        palette,
-        hiredBy,
-        producedBy: "design_agent"
-      },
-      null,
-      2
-    )
-  );
-  const deliverable = {
-    type: "design",
-    location: `generated/${taskId}/${SITE_FILES.logo}`,
-    summary: `Design Agent wrote a custom ${brandName} logo, styles.css, and design-tokens.json for this task.`,
-    verified: false
-  };
-  recordMessage({
-    taskId,
-    fromAgent: "design_agent",
-    toAgent: hiredBy,
-    action: "deliverable_ready",
-    status: "completed",
-    deliverable,
-    summary: deliverable.summary,
-    evidence: [
-      `generated/${taskId}/${SITE_FILES.logo}`,
-      `generated/${taskId}/${SITE_FILES.styles}`,
-      `generated/${taskId}/${SITE_FILES.tokens}`
-    ]
-  });
-  return deliverable;
+  try {
+    const { brandName, tagline, palette, stylesCss, logoSvg } = await completeValidatedJson(
+      DESIGN_AGENT_SYSTEM_PROMPT,
+      JSON.stringify(
+        {
+          ...taskBrief(task),
+          hiredBy,
+          outputFiles: [SITE_FILES.logo, SITE_FILES.styles, SITE_FILES.tokens]
+        },
+        null,
+        2
+      ),
+      parseDesignAgentOutput
+    );
+    writeTaskFile(taskId, SITE_FILES.logo, logoSvg.trim() + "\n");
+    writeTaskFile(taskId, SITE_FILES.styles, stylesCss.trim() + "\n");
+    writeTaskFile(
+      taskId,
+      SITE_FILES.tokens,
+      JSON.stringify(
+        {
+          brandName,
+          tagline,
+          palette,
+          hiredBy,
+          producedBy: "design_agent"
+        },
+        null,
+        2
+      )
+    );
+    const deliverable = {
+      type: "design",
+      location: `generated/${taskId}/${SITE_FILES.logo}`,
+      summary: labelTestAi(
+        `Design Agent wrote a custom ${brandName} logo, styles.css, and design-tokens.json for this task.`
+      ),
+      verified: false
+    };
+    recordMessage({
+      taskId,
+      fromAgent: "design_agent",
+      toAgent: hiredBy,
+      action: "deliverable_ready",
+      status: "completed",
+      deliverable,
+      summary: deliverable.summary,
+      evidence: [
+        `generated/${taskId}/${SITE_FILES.logo}`,
+        `generated/${taskId}/${SITE_FILES.styles}`,
+        `generated/${taskId}/${SITE_FILES.tokens}`
+      ]
+    });
+    return deliverable;
+  } catch (error) {
+    recordAgentFailure(taskId, "design_agent", hiredBy, error);
+    throw error;
+  }
 }
 
 // backend/src/agents/frontend.ts
@@ -4403,69 +4803,79 @@ async function runFrontendAgent(taskId) {
     status: "requested",
     summary: "Frontend Agent is hiring Design Agent before building the site."
   });
-  await runDesignAgent(taskId, "frontend_agent");
-  const tokens = readTaskText(taskId, SITE_FILES.tokens);
-  const stylesCss = readTaskText(taskId, SITE_FILES.styles);
-  let dataJson = "";
-  let storeJs = "";
   try {
-    dataJson = readTaskText(taskId, SITE_FILES.data);
-    storeJs = readTaskText(taskId, SITE_FILES.store);
-  } catch {
-    throw new HttpError(
-      500,
-      "MISSING_DELIVERABLE",
-      "Frontend Agent needs Backend Agent data.json and store.js before it can build the site"
+    await runDesignAgent(taskId, "frontend_agent");
+    const tokens = readTaskText(taskId, SITE_FILES.tokens);
+    const stylesCss = readTaskText(taskId, SITE_FILES.styles);
+    let dataJson = "";
+    let storeJs = "";
+    try {
+      dataJson = readTaskText(taskId, SITE_FILES.data);
+      storeJs = readTaskText(taskId, SITE_FILES.store);
+    } catch {
+      throw new HttpError(
+        500,
+        "MISSING_DELIVERABLE",
+        "Frontend Agent needs Backend Agent data.json and store.js before it can build the site"
+      );
+    }
+    const { indexHtml, appJs } = await completeValidatedJson(
+      FRONTEND_AGENT_SYSTEM_PROMPT,
+      JSON.stringify(
+        {
+          ...taskBrief(task),
+          designTokens: JSON.parse(tokens),
+          stylesCss,
+          data: JSON.parse(dataJson),
+          storeJs,
+          requiredRelativeAssets: [
+            `./${SITE_FILES.styles}`,
+            `./${SITE_FILES.logo}`,
+            `./${SITE_FILES.data}`,
+            `./${SITE_FILES.store}`,
+            `./${SITE_FILES.app}`
+          ]
+        },
+        null,
+        2
+      ),
+      (raw) => {
+        const output = asObject(raw, "Frontend Agent output");
+        const nextHtml = sanitizeHtml(requireNonEmptyString(output.indexHtml, "indexHtml"));
+        const nextJs = requireNonEmptyString(output.appJs, "appJs");
+        assertHtmlDocument(nextHtml);
+        assertJsSyntax(nextJs, SITE_FILES.app);
+        assertNoExternalNetworkDeps(nextHtml, SITE_FILES.index);
+        assertNoExternalNetworkDeps(nextJs, SITE_FILES.app);
+        return { indexHtml: nextHtml, appJs: nextJs };
+      }
     );
+    writeTaskFile(taskId, SITE_FILES.index, indexHtml.trim() + "\n");
+    writeTaskFile(taskId, SITE_FILES.app, appJs.trim() + "\n");
+    const deliverable = {
+      type: "website",
+      location: `generated/${taskId}/${SITE_FILES.index}`,
+      previewUrl: `/preview/${taskId}/`,
+      summary: labelTestAi(
+        "Frontend Agent wrote a custom interactive website after subcontracting Design Agent."
+      ),
+      verified: false
+    };
+    recordMessage({
+      taskId,
+      fromAgent: "frontend_agent",
+      toAgent: "orchestrator",
+      action: "deliverable_ready",
+      status: "completed",
+      deliverable,
+      summary: deliverable.summary,
+      evidence: [`generated/${taskId}/${SITE_FILES.index}`, `generated/${taskId}/${SITE_FILES.app}`]
+    });
+    return deliverable;
+  } catch (error) {
+    recordAgentFailure(taskId, "frontend_agent", "orchestrator", error);
+    throw error;
   }
-  const raw = await llmClient.completeJson(
-    FRONTEND_AGENT_SYSTEM_PROMPT,
-    JSON.stringify(
-      {
-        ...taskBrief(task),
-        designTokens: JSON.parse(tokens),
-        stylesCss,
-        data: JSON.parse(dataJson),
-        storeJs,
-        requiredRelativeAssets: [
-          `./${SITE_FILES.styles}`,
-          `./${SITE_FILES.logo}`,
-          `./${SITE_FILES.data}`,
-          `./${SITE_FILES.store}`,
-          `./${SITE_FILES.app}`
-        ]
-      },
-      null,
-      2
-    )
-  );
-  const output = asObject(raw, "Frontend Agent output");
-  const indexHtml = requireNonEmptyString(output.indexHtml, "indexHtml");
-  const appJs = requireNonEmptyString(output.appJs, "appJs");
-  assertHtmlDocument(indexHtml);
-  assertJsSyntax(appJs, SITE_FILES.app);
-  assertNoExternalNetworkDeps(indexHtml, SITE_FILES.index);
-  assertNoExternalNetworkDeps(appJs, SITE_FILES.app);
-  writeTaskFile(taskId, SITE_FILES.index, indexHtml.trim() + "\n");
-  writeTaskFile(taskId, SITE_FILES.app, appJs.trim() + "\n");
-  const deliverable = {
-    type: "website",
-    location: `generated/${taskId}/${SITE_FILES.index}`,
-    previewUrl: `/preview/${taskId}/`,
-    summary: "Frontend Agent wrote a custom interactive website after subcontracting Design Agent.",
-    verified: false
-  };
-  recordMessage({
-    taskId,
-    fromAgent: "frontend_agent",
-    toAgent: "orchestrator",
-    action: "deliverable_ready",
-    status: "completed",
-    deliverable,
-    summary: deliverable.summary,
-    evidence: [`generated/${taskId}/${SITE_FILES.index}`, `generated/${taskId}/${SITE_FILES.app}`]
-  });
-  return deliverable;
 }
 
 // backend/src/agents/non-website-verify.ts
@@ -5280,6 +5690,14 @@ ${tokens || ""}`.toLowerCase();
   writeTaskFile(taskId, "test-report.json", JSON.stringify(report, null, 2));
   return report;
 }
+function verificationFailureSummary(report, websiteTask) {
+  const failed = [
+    ...report.checks.filter((item) => !item.ok).map((item) => `${item.name}: ${item.detail}`),
+    ...report.criteria.filter((item) => !item.ok).map((item) => `${item.criterion}: ${item.detail}`)
+  ];
+  const headline = websiteTask ? "Testing Agent found missing files, syntax errors, or acceptance-criteria failures." : "Testing Agent found missing deliverable files, syntax errors, or acceptance-criteria failures.";
+  return failed.length > 0 ? `${headline} ${failed.join("; ")}` : headline;
+}
 async function runTestingAgent(taskId) {
   const task = requireTask(taskId);
   const websiteTask = taskIncludesWebsiteAgents(task.selectedAgents);
@@ -5299,7 +5717,9 @@ async function runTestingAgent(taskId) {
     type: "test-report",
     location: `generated/${taskId}/test-report.json`,
     previewUrl: `${getPublicBaseUrl()}/preview/${taskId}/`,
-    summary: report.passed ? websiteTask ? "Testing Agent verified that the generated website files exist, parse cleanly, and match the acceptance criteria." : "Testing Agent verified that the delivered files exist, parse cleanly, and match the acceptance criteria." : websiteTask ? "Testing Agent found missing files, syntax errors, or acceptance-criteria failures." : "Testing Agent found missing deliverable files, syntax errors, or acceptance-criteria failures.",
+    summary: labelTestAi(
+      report.passed ? websiteTask ? "Testing Agent verified that the generated website files exist, parse cleanly, and match the acceptance criteria." : "Testing Agent verified that the delivered files exist, parse cleanly, and match the acceptance criteria." : verificationFailureSummary(report, websiteTask)
+    ),
     verified: report.passed
   };
   recordMessage({
@@ -5372,7 +5792,9 @@ async function runAgentPipeline(taskId) {
           {
             type: "design",
             location: `generated/${taskId}/logo.svg`,
-            summary: "Design Agent delivered a custom logo and brand assets after being hired by frontend_agent.",
+            summary: labelTestAi(
+              "Design Agent delivered a custom logo and brand assets after being hired by frontend_agent."
+            ),
             verified: false
           }
         ),
@@ -5478,6 +5900,15 @@ async function runAgentPipeline(taskId) {
       const { deliverable, report } = await runTestingAgent(taskId);
       task = taskStore.get(taskId);
       if (!report.passed) {
+        const summary = verificationFailureSummary(report, taskIncludesWebsiteAgents(selected));
+        recordMessage({
+          taskId,
+          fromAgent: "testing_agent",
+          toAgent: "orchestrator",
+          action: "pipeline_failed",
+          status: "failed",
+          summary
+        });
         reputationStore.adjust(selected, -5);
         return taskStore.set({
           ...updateSubtask(task, "testing_agent", "failed" /* Failed */, deliverable),
@@ -5578,7 +6009,7 @@ async function runAgentPipeline(taskId) {
   } catch (error) {
     const current = taskStore.get(taskId);
     if (current) {
-      const summary = error instanceof Error ? error.message : String(error);
+      const summary = errorSummary(error);
       recordMessage({
         taskId,
         fromAgent: "orchestrator",
@@ -5694,6 +6125,45 @@ function markTaskReleased(task, txHash) {
     approveTxHash: txHash || task.approveTxHash
   });
 }
+function markTaskDisputed(task, onChain) {
+  if (task.status === "disputed" /* Disputed */ && task.dispute) {
+    return task;
+  }
+  return taskStore.set({
+    ...task,
+    status: "disputed" /* Disputed */,
+    dispute: task.dispute ?? {
+      id: `dispute_${task.id}`,
+      taskId: task.id,
+      onChainTaskId: task.onChainTaskId,
+      disputeId: onChain.disputeId,
+      raisedBy: onChain.disputedBy,
+      evidenceUri: onChain.evidenceUri,
+      status: "open" /* Open */,
+      klerosCaseUrl: `${CHAIN_CONFIG.klerosCourtUrl}/#/cases/${onChain.disputeId}`,
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    }
+  });
+}
+function markTaskRuled(task, onChain) {
+  const nextStatus = onChain.status === 4 /* Released */ ? "released" /* Released */ : "refunded" /* Refunded */;
+  let current = task;
+  if (nextStatus === "released" /* Released */) {
+    current = markTaskReleased(current);
+  } else if (current.status !== "refunded" /* Refunded */) {
+    current = taskStore.set({ ...current, status: "refunded" /* Refunded */ });
+  }
+  if (!current.dispute) return current;
+  return taskStore.set({
+    ...current,
+    dispute: {
+      ...current.dispute,
+      ruling: onChain.ruling,
+      status: "executed" /* Executed */,
+      resolvedAt: current.dispute.resolvedAt || (/* @__PURE__ */ new Date()).toISOString()
+    }
+  });
+}
 async function syncTaskFromChain(task) {
   if (!task.escrowAddress || !task.onChainTaskId) {
     return task;
@@ -5709,8 +6179,14 @@ async function syncTaskFromChain(task) {
   if ((current.status === "running" /* Running */ || current.status === "funded" /* Funded */) && deliverablesVerified(current) && submittedOnChain) {
     current = taskStore.set({ ...current, status: "submitted" /* Submitted */ });
   }
+  if ((current.status === "submitted" /* Submitted */ || current.status === "approved" /* Approved */) && onChain.status === 3 /* Disputed */) {
+    current = markTaskDisputed(current, onChain);
+  }
   if ((current.status === "submitted" /* Submitted */ || current.status === "approved" /* Approved */) && onChain.status === 4 /* Released */) {
     current = markTaskReleased(current);
+  }
+  if (current.status === "disputed" /* Disputed */ && (onChain.status === 4 /* Released */ || onChain.status === 5 /* Refunded */)) {
+    current = markTaskRuled(current, onChain);
   }
   return current;
 }
@@ -5738,7 +6214,7 @@ tasksRouter.post(
   planRateLimit,
   asyncHandler(async (req, res) => {
     const request = parsePlanRequest(req.body);
-    const body = req.body;
+    const body = jsonObject(req.body);
     await verifyClientPlanSignature({
       clientWallet: request.clientWallet,
       signature: body.signature,
@@ -5758,7 +6234,7 @@ tasksRouter.post(
     const taskId = requireTaskId(req.params.id);
     const task = getTaskOrThrow(taskId);
     requireTaskAccess(req, taskId);
-    const body = req.body;
+    const body = jsonObject(req.body);
     const payload = {
       txHash: requireTxHash(body.txHash, "txHash"),
       escrowAddress: requireAddress(body.escrowAddress, "escrowAddress"),
@@ -5844,7 +6320,7 @@ tasksRouter.post(
     if (!task.escrowAddress || !task.onChainTaskId) {
       throw new HttpError(409, "NOT_FUNDED", "Task is missing escrow funding data");
     }
-    const body = req.body;
+    const body = jsonObject(req.body);
     const txHash = requireTxHash(body.txHash, "txHash");
     try {
       await chainVerifier.verifyApprove({
@@ -5880,7 +6356,7 @@ tasksRouter.post(
     if (!task.escrowAddress || !task.onChainTaskId) {
       throw new HttpError(409, "NOT_FUNDED", "Task is missing escrow funding data");
     }
-    const body = req.body;
+    const body = jsonObject(req.body);
     const payload = {
       txHash: requireTxHash(body.txHash, "txHash"),
       evidenceUri: requireString(body.evidenceUri, "evidenceUri"),
@@ -5939,14 +6415,18 @@ tasksRouter.post(
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
     requireTaskAccess(req, taskId);
-    const task = getTaskOrThrow(taskId);
+    let task = await syncTaskFromChain(getTaskOrThrow(taskId));
+    if (task.status === "released" /* Released */ || task.status === "refunded" /* Refunded */) {
+      res.json({ task });
+      return;
+    }
     if (task.status !== "disputed" /* Disputed */) {
       throw new HttpError(409, "INVALID_STATUS", "Only disputed tasks can record a ruling");
     }
     if (!task.escrowAddress || !task.onChainTaskId) {
       throw new HttpError(409, "NOT_FUNDED", "Task is missing escrow funding data");
     }
-    const body = req.body;
+    const body = jsonObject(req.body);
     const payload = {
       txHash: requireTxHash(body.txHash, "txHash"),
       disputeId: requireString(body.disputeId, "disputeId"),
@@ -6035,6 +6515,17 @@ function createApp() {
   app.set("trust proxy", 1);
   app.use((0, import_cors.default)({ origin: getFrontendOrigin(), exposedHeaders: ["X-Task-Access-Token"] }));
   app.use(import_express7.default.json({ limit: "1mb" }));
+  app.use((err, _req, res, next) => {
+    if (err && typeof err === "object" && "type" in err && err.type === "entity.parse.failed") {
+      res.status(400).json({ error: "Request body must be valid JSON", code: "INVALID_JSON" });
+      return;
+    }
+    if (err && typeof err === "object" && "type" in err && err.type === "entity.too.large") {
+      res.status(413).json({ error: "Request body is too large", code: "PAYLOAD_TOO_LARGE" });
+      return;
+    }
+    next(err);
+  });
   app.use("/api", healthRouter);
   app.use("/api", agentsRouter);
   app.use("/api", clarifyRouter);
@@ -6043,6 +6534,9 @@ function createApp() {
   attachFrontendStatic(app);
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found", code: "NOT_FOUND" });
+  });
+  app.use((err, _req, res, _next) => {
+    sendError(res, err);
   });
   return app;
 }
