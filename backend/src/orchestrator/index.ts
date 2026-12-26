@@ -89,9 +89,9 @@ ${catalog}
 Return JSON only with this shape:
 {
   "summary": "short plan summary",
-  "selectedAgents": ["frontend_agent", "design_agent", "backend_agent", "testing_agent"],
+  "selectedAgents": ["matching_agent_id", "testing_agent"],
   "subtasks": [
-    { "assignedAgent": "backend_agent", "description": "..." }
+    { "assignedAgent": "matching_agent_id", "description": "..." }
   ],
   "acceptanceCriteria": "numbered additional acceptance criteria, or an empty string"
 }
@@ -99,7 +99,8 @@ Return JSON only with this shape:
 Rules:
 - selectedAgents and assignedAgent values must be ids from the catalog above.
 - For a website task, include frontend, design, backend, and testing unless a registered developer agent is a better match for that specialty.
-- design_agent may be subcontracted later by frontend_agent; still include design work in the plan.
+- For a non-website task that matches a registered developer agent (for example SEO, copywriting, research, or other specialist work that does not ask for a website), assign only the matching developer agent(s) and testing_agent. Do not add frontend_agent, design_agent, or backend_agent unless the client actually asked for a website, UI, branding assets, or site data/logic.
+- design_agent may be subcontracted later by frontend_agent; still include design work in the plan when the task is a website.
 - Keep the client's original acceptance criteria intact. Do not rewrite, drop, paraphrase, or repeat them.
 - acceptanceCriteria must contain only the extra criteria you add, numbered. Use an empty string if the client's list is already complete.
 - Append at most ${MAX_AI_ACCEPTANCE_CRITERIA} additional acceptance criteria. Prefer 2 to ${MAX_AI_ACCEPTANCE_CRITERIA} crisp items, and only when they add a check the client did not already list.
