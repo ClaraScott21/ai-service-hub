@@ -15,7 +15,7 @@ export function DeveloperLayout({
       <header className="border-b border-slate-800 bg-slate-950/60">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
           <div>
-            <p className="text-xs uppercase tracking-widest text-cyan-300">AgentTrust</p>
+            <p className="text-xs uppercase tracking-widest text-cyan-300">Klerafi</p>
             <h1 className="text-xl font-semibold">Developer Portal</h1>
           </div>
           <WalletControls />

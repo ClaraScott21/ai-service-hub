@@ -54,7 +54,7 @@ export function Layout({
       <header className="border-b border-slate-800 bg-slate-950/60">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
           <div>
-            <h1 className="text-xl font-semibold text-slate-50 sm:text-2xl">AgentTrust</h1>
+            <h1 className="text-xl font-semibold text-slate-50 sm:text-2xl">Klerafi</h1>
             <p className="text-xs text-slate-400 sm:text-sm">
               Arbitrum Sepolia testnet · USDC escrow · Kleros Court {CHAIN_CONFIG.kleros.courtId}
             </p>

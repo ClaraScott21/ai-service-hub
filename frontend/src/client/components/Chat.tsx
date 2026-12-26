@@ -11,7 +11,7 @@ export function AppMessage({ children }: { children: ReactNode }) {
       >
         AT
       </span>
-      <span className="sr-only">AgentTrust: </span>
+      <span className="sr-only">Klerafi: </span>
       <div className="min-w-0 flex-1 space-y-3">{children}</div>
     </div>
   );
