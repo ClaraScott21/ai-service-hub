@@ -1,6 +1,7 @@
 import type { Deliverable } from "../../../shared/types";
 import { HttpError } from "../errors";
 import { writeTaskFile } from "../paths";
+import { labelTestAi } from "../services/test-ai-label";
 import { runDesignAgent } from "./design";
 import { completeValidatedJson } from "./llm-retry";
 import { recordAgentFailure, recordMessage } from "./messages";
@@ -136,7 +137,9 @@ export async function runFrontendAgent(taskId: string): Promise<Deliverable> {
       type: "website",
       location: `generated/${taskId}/${SITE_FILES.index}`,
       previewUrl: `/preview/${taskId}/`,
-      summary: "Frontend Agent wrote a custom interactive website after subcontracting Design Agent.",
+      summary: labelTestAi(
+        "Frontend Agent wrote a custom interactive website after subcontracting Design Agent."
+      ),
       verified: false,
     };
 

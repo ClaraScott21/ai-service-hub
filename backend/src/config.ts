@@ -19,6 +19,8 @@ function findBackendRoot(): string {
 export const BACKEND_ROOT = findBackendRoot();
 
 dotenv.config({ path: path.resolve(BACKEND_ROOT, ".env") });
+// A developer's local test mode must not change what the automated tests check.
+if (process.env.NODE_TEST_CONTEXT) delete process.env.MOCK_LLM;
 
 function resolveWritableRoot(preferred: string, tmpName: string): string {
   try {
@@ -115,6 +117,37 @@ export function getLlmProvider(): "claude" | "grok" | "gemini" | null {
   if (getGrokApiKey()) return "grok";
   if (getGeminiApiKey()) return "gemini";
   return null;
+}
+
+function isLocalUrl(value: string | undefined): boolean {
+  if (!value?.trim()) return true;
+  try {
+    return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(value.trim()).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isMockLlmRequested(): boolean {
+  return process.env.MOCK_LLM?.trim().toLowerCase() === "true";
+}
+
+/** Why MOCK_LLM=true is refused here, or null when this is a local computer. */
+export function mockLlmBlockedReason(): string | null {
+  if (process.env.NODE_ENV === "production") return "NODE_ENV is production";
+  const host = ["VERCEL", "RENDER", "RAILWAY_ENVIRONMENT", "FLY_APP_NAME", "DYNO", "K_SERVICE"].find(
+    (name) => process.env[name]
+  );
+  if (host) return `this is a hosted server (${host} is set)`;
+  for (const name of ["PUBLIC_BASE_URL", "FRONTEND_ORIGIN", "DATABASE_URL"]) {
+    if (!isLocalUrl(process.env[name])) return `${name} is not on localhost`;
+  }
+  return null;
+}
+
+/** Local test mode: labelled TEST AI answers instead of an AI provider. Off by default. */
+export function isMockLlmEnabled(): boolean {
+  return isMockLlmRequested() && mockLlmBlockedReason() === null;
 }
 
 export function getPinataJwt(): string | undefined {

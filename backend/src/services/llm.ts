@@ -6,8 +6,10 @@ import {
   getGrokApiKey,
   getGrokModel,
   getLlmProvider,
+  isMockLlmEnabled,
 } from "../config";
 import { HttpError } from "../errors";
+import { mockLlmResponse } from "./mock-llm";
 
 export interface LlmClient {
   completeJson(system: string, user: string): Promise<unknown>;
@@ -209,6 +211,7 @@ async function callGemini(system: string, user: string): Promise<unknown> {
 export const llmClient: LlmClient = {
   async completeJson(system: string, user: string): Promise<unknown> {
     if (overrideClient) return overrideClient.completeJson(system, user);
+    if (isMockLlmEnabled()) return mockLlmResponse(system, user);
 
     const provider = getLlmProvider();
     if (!provider) {

@@ -1,5 +1,6 @@
 import type { Deliverable } from "../../../shared/types";
 import { writeTaskFile } from "../paths";
+import { labelTestAi } from "../services/test-ai-label";
 import { completeValidatedJson } from "./llm-retry";
 import { recordAgentFailure, recordMessage } from "./messages";
 import {
@@ -82,7 +83,9 @@ export async function runBackendAgent(taskId: string): Promise<Deliverable> {
     const deliverable: Deliverable = {
       type: "api",
       location: `generated/${taskId}/${SITE_FILES.data}`,
-      summary: "Backend Agent wrote domain data.json and client-side store.js for this task.",
+      summary: labelTestAi(
+        "Backend Agent wrote domain data.json and client-side store.js for this task."
+      ),
       verified: false,
     };
 

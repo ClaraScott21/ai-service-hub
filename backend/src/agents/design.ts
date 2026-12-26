@@ -1,5 +1,6 @@
 import type { Deliverable } from "../../../shared/types";
 import { writeTaskFile } from "../paths";
+import { labelTestAi } from "../services/test-ai-label";
 import { completeValidatedJson } from "./llm-retry";
 import { recordAgentFailure, recordMessage } from "./messages";
 import {
@@ -131,7 +132,9 @@ export async function runDesignAgent(taskId: string, hiredBy: string): Promise<D
     const deliverable: Deliverable = {
       type: "design",
       location: `generated/${taskId}/${SITE_FILES.logo}`,
-      summary: `Design Agent wrote a custom ${brandName} logo, styles.css, and design-tokens.json for this task.`,
+      summary: labelTestAi(
+        `Design Agent wrote a custom ${brandName} logo, styles.css, and design-tokens.json for this task.`
+      ),
       verified: false,
     };
 

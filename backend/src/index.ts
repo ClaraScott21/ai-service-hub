@@ -1,6 +1,6 @@
 import { restoreDeveloperAgentsFromDatabase } from "./agents/registry";
 import { createApp } from "./app";
-import { getPort } from "./config";
+import { getPort, isMockLlmRequested, mockLlmBlockedReason } from "./config";
 import { flushPersistence, loadDatabaseSnapshot, restoreGeneratedFiles } from "./persist";
 import { taskStore } from "./store/memory";
 import { reputationStore } from "./store/reputation";
@@ -29,6 +29,14 @@ async function main() {
   const app = createApp();
   app.listen(port, host, () => {
     console.log(`AgentTrust listening on http://${host}:${port}`);
+    if (isMockLlmRequested()) {
+      const blocked = mockLlmBlockedReason();
+      console.warn(
+        blocked
+          ? `MOCK_LLM=true is ignored because ${blocked}.`
+          : "TEST AI mode is ON (MOCK_LLM=true). No AI provider is called. Payments are still real testnet USDC."
+      );
+    }
   });
 }
 

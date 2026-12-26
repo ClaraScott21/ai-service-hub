@@ -7,6 +7,7 @@ import {
 } from "../../../shared/types";
 import { getPublicBaseUrl } from "../config";
 import { chainVerifier } from "../services/chain";
+import { labelTestAi } from "../services/test-ai-label";
 import { flushPersistence } from "../persist";
 import { reputationStore } from "../store/reputation";
 import { taskStore } from "../store/memory";
@@ -89,7 +90,9 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
           {
             type: "design",
             location: `generated/${taskId}/logo.svg`,
-            summary: "Design Agent delivered a custom logo and brand assets after being hired by frontend_agent.",
+            summary: labelTestAi(
+              "Design Agent delivered a custom logo and brand assets after being hired by frontend_agent."
+            ),
             verified: false,
           }
         ),

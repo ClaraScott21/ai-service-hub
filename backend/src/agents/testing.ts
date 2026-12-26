@@ -3,6 +3,7 @@ import vm from "node:vm";
 import type { Deliverable } from "../../../shared/types";
 import { getPublicBaseUrl } from "../config";
 import { resolveSafeTaskPath, writeTaskFile } from "../paths";
+import { labelTestAi } from "../services/test-ai-label";
 import { splitAcceptanceCriteria } from "../orchestrator";
 import { taskIncludesWebsiteAgents } from "./deliverable-files";
 import { recordMessage } from "./messages";
@@ -353,11 +354,13 @@ export async function runTestingAgent(taskId: string): Promise<{
     type: "test-report",
     location: `generated/${taskId}/test-report.json`,
     previewUrl: `${getPublicBaseUrl()}/preview/${taskId}/`,
-    summary: report.passed
-      ? websiteTask
-        ? "Testing Agent verified that the generated website files exist, parse cleanly, and match the acceptance criteria."
-        : "Testing Agent verified that the delivered files exist, parse cleanly, and match the acceptance criteria."
-      : verificationFailureSummary(report, websiteTask),
+    summary: labelTestAi(
+      report.passed
+        ? websiteTask
+          ? "Testing Agent verified that the generated website files exist, parse cleanly, and match the acceptance criteria."
+          : "Testing Agent verified that the delivered files exist, parse cleanly, and match the acceptance criteria."
+        : verificationFailureSummary(report, websiteTask)
+    ),
     verified: report.passed,
   };
 

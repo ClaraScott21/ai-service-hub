@@ -217,6 +217,15 @@ Optional:
 - `EXTERNAL_AGENT_TIMEOUT_MS` — timeout for registered developer-agent webhook calls (default: 120000).
 - `DATABASE_URL` — Postgres URL. When set, registered developer agents survive restarts and redeploys.
 
+### Local test mode
+
+`MOCK_LLM=true` in `.env` returns fixed answers for questions, planning, and agents without calling an AI provider. Restart the backend after you change it. It is off by default.
+
+- Every answer, agent message, and generated page is labelled `TEST AI`. The sample site is the same for every task, so a passing check does not mean that the client's criteria are met.
+- Payments, `submitWork`, and disputes are still real testnet transactions.
+- It is ignored when `NODE_ENV=production`, on hosted servers such as Vercel, and when `PUBLIC_BASE_URL`, `FRONTEND_ORIGIN`, or `DATABASE_URL` is not on localhost.
+- Do not use it for the judged demo.
+
 ## AI assistant checklist
 
 1. Stay inside `/backend`. Edit `/shared/types.ts` only for agreed API changes.
