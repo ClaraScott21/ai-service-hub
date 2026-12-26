@@ -8,14 +8,19 @@ import { formatUsdcPrice } from "../../lib/format";
 import { paymentErrorText } from "../../lib/payment";
 import { approveWork } from "../lib/taskActions";
 import { ActionStatus } from "./ActionStatus";
-import { DisputeForm } from "./DisputeForm";
 import { DisputeSummary } from "./DisputeSummary";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { ExplorerLink } from "../../components/ExplorerLink";
-import { Empty, Loading, Notice, SUCCESS_BUTTON } from "../../components/ui";
+import { Empty, Loading, Notice, SUCCESS_BUTTON, WARNING_BUTTON } from "../../components/ui";
 
 /** Approve or dispute. The escrow, not the backend, decides which one is possible. */
-export function ReviewPanel({ task }: { task: TaskRecord }) {
+export function ReviewPanel({
+  task,
+  onOpenDispute,
+}: {
+  task: TaskRecord;
+  onOpenDispute: () => void;
+}) {
   const wallet = useWallet();
   const { onChain: query, txHashOf } = useEscrowTask(task);
   const { progress, isBusy, run } = useTaskAction(task);
@@ -67,7 +72,7 @@ export function ReviewPanel({ task }: { task: TaskRecord }) {
   }
 
   let blockedReason: string | null = null;
-  if (!wallet.address) blockedReason = "Connect the client wallet to approve or dispute.";
+  if (!wallet.address) blockedReason = "Connect the client wallet to approve this work.";
   else if (!sameAddress(wallet.address, onChain.client))
     blockedReason = "Connect the client wallet that paid for this task.";
   else if (!wallet.isCorrectChain) blockedReason = "Switch your wallet to Arbitrum Sepolia.";
@@ -96,8 +101,19 @@ export function ReviewPanel({ task }: { task: TaskRecord }) {
             Approve and pay
           </button>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 sm:p-5">
-          <DisputeForm isDisabled={isDisabled} run={run} />
+        <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4 sm:p-5">
+          <h4 className="font-semibold text-slate-100">Raise a dispute</h4>
+          <p className="text-sm text-slate-400">
+            Kleros jurors decide who gets the USDC. Open step 5, Dispute, to submit one evidence
+            link and pay the Kleros fee in a single wallet confirmation.
+          </p>
+          <button
+            type="button"
+            className={`${WARNING_BUTTON} w-full sm:w-auto`}
+            onClick={onOpenDispute}
+          >
+            Raise a dispute
+          </button>
         </div>
       </div>
       <ActionStatus progress={progress} />

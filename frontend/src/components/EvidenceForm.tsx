@@ -6,34 +6,27 @@ import { evidenceProblem, submitEvidence, type EvidenceInput } from "../lib/evid
 import { paymentErrorText } from "../lib/payment";
 import { ErrorMessage } from "./ErrorMessage";
 import { ExplorerLink } from "./ExplorerLink";
-import { FIELD, HINT, LABEL, Loading, Notice, PRIMARY_BUTTON, SECONDARY_BUTTON } from "./ui";
+import { FIELD, HINT, LABEL, Loading, Notice, PRIMARY_BUTTON } from "./ui";
 
 const EMPTY: EvidenceInput = { name: "", description: "", fileURI: "" };
 
 export function EvidenceForm({
   taskId,
   sender,
-  getTaskEvidence,
 }: {
   taskId: string;
   sender: Address;
-  /** Adds the "Fill from my task" button. An empty fileURI means there is no public link. */
-  getTaskEvidence?: () => Pick<EvidenceInput, "description" | "fileURI">;
 }) {
   const config = useConfig();
   const [evidence, setEvidence] = useState(EMPTY);
   const [problem, setProblem] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<Hex | null>(null);
-  const [filledLink, setFilledLink] = useState<string | null>(null);
 
   const submit = useMutation({
     networkMode: "always",
     mutationFn: (input: EvidenceInput) =>
       submitEvidence(config, sender, taskId, input, setTxHash),
-    onSuccess: () => {
-      setEvidence(EMPTY);
-      setFilledLink(null);
-    },
+    onSuccess: () => setEvidence(EMPTY),
   });
 
   function onSubmit(event: FormEvent) {
@@ -48,56 +41,11 @@ export function EvidenceForm({
 
   const change = (part: Partial<EvidenceInput>) => setEvidence((old) => ({ ...old, ...part }));
 
-  /** Only fills the form. It keeps text and a link that the user already typed. */
-  function fillFromTask() {
-    if (!getTaskEvidence) return;
-    const { description, fileURI } = getTaskEvidence();
-    setEvidence((old) => ({
-      ...old,
-      description: old.description.includes(description)
-        ? old.description
-        : [old.description.trim(), description].filter(Boolean).join("\n\n"),
-      fileURI: old.fileURI.trim() ? old.fileURI : fileURI,
-    }));
-    setFilledLink(fileURI);
-    setProblem(null);
-  }
-
   const errorText = problem ?? (submit.error ? paymentErrorText(submit.error) : null);
 
   return (
     <form onSubmit={onSubmit} className="space-y-4" noValidate>
       <h4 className="text-lg font-semibold text-slate-50">Send evidence</h4>
-      {getTaskEvidence ? (
-        <div className="space-y-3 text-sm">
-          <button
-            type="button"
-            className={SECONDARY_BUTTON}
-            disabled={submit.isPending}
-            onClick={fillFromTask}
-          >
-            Fill from my task
-          </button>
-          <Notice tone="warning">
-            If you submit, the text and the link become public and cannot be deleted. The preview
-            link has your task's access token, so anyone can use it to open the work and read the
-            task details and agent messages. Check everything first.
-          </Notice>
-          {filledLink === "" ? (
-            <Notice tone="info" role="status">
-              There is no public link to the work. Upload a screenshot to Pinata and paste its
-              ipfs:// link below.
-            </Notice>
-          ) : null}
-          {filledLink && evidence.fileURI ? (
-            <Notice tone="info" role="status">
-              {evidence.fileURI === filledLink
-                ? "The preview link was added. Open it in a private window to check that it works."
-                : "Your own evidence link is used, not the preview link."}
-            </Notice>
-          ) : null}
-        </div>
-      ) : null}
       <label className={LABEL}>
         Title
         <input
@@ -111,7 +59,7 @@ export function EvidenceForm({
         Description
         <textarea
           className={FIELD}
-          rows={getTaskEvidence ? 8 : 3}
+          rows={3}
           value={evidence.description}
           disabled={submit.isPending}
           onChange={(event) => change({ description: event.target.value })}

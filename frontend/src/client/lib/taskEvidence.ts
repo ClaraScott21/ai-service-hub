@@ -1,16 +1,9 @@
 import type { TaskRecord } from "@shared/types";
-import { isPublicHttpsUrl, type EvidenceInput } from "../../lib/evidence";
+import { isPublicHttpsUrl } from "../../lib/evidence";
 import { previewUrlOf } from "../components/StorePreview";
 
-/** Text and link for Kleros jurors. The link is empty when other people could not open it. */
-export function taskEvidence(task: TaskRecord): Pick<EvidenceInput, "description" | "fileURI"> {
+/** Link to the work for Kleros jurors. Empty when other people could not open it. */
+export function publicPreviewLink(task: TaskRecord): string {
   const url = previewUrlOf(task);
-  return {
-    description: [
-      `Client's request:\n${task.description.trim()}`,
-      `Confirmed acceptance criteria:\n${task.acceptanceCriteria.trim()}`,
-      `Task status: ${task.status.replace(/_/g, " ")}`,
-    ].join("\n\n"),
-    fileURI: url && isPublicHttpsUrl(url) ? url.href : "",
-  };
+  return url && isPublicHttpsUrl(url) ? url.href : "";
 }

@@ -7,17 +7,21 @@ import { raiseDispute, readArbitrationCost } from "../lib/taskActions";
 import { evidenceLinkProblem } from "../../lib/evidence";
 import { paymentErrorText } from "../../lib/payment";
 import { ErrorMessage } from "../../components/ErrorMessage";
-import { FIELD, LABEL, WARNING_BUTTON } from "../../components/ui";
+import { FIELD, LABEL, Notice, SECONDARY_BUTTON, WARNING_BUTTON } from "../../components/ui";
 
 export function DisputeForm({
   isDisabled,
   run,
+  getPreviewLink,
 }: {
   isDisabled: boolean;
+  /** Link to the delivered work. Empty when there is no public link. */
+  getPreviewLink: () => string;
   run: (action: (context: ActionContext) => Promise<ActionResult>) => void;
 }) {
   const config = useConfig();
   const [link, setLink] = useState("");
+  const [filledLink, setFilledLink] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const fee = useQuery({
     queryKey: ["arbitrationCost"],
@@ -25,6 +29,14 @@ export function DisputeForm({
     refetchInterval: 15_000,
     retry: 1,
   });
+
+  /** Only fills the form. It keeps a link that the client already typed. */
+  function fillFromTask() {
+    const previewLink = getPreviewLink();
+    setFilledLink(previewLink);
+    setProblem(null);
+    if (!link.trim()) setLink(previewLink);
+  }
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -41,6 +53,32 @@ export function DisputeForm({
       <p className="text-sm text-slate-400">
         Kleros jurors decide who gets the USDC. The escrow does not return the fee.
       </p>
+      <button
+        type="button"
+        className={SECONDARY_BUTTON}
+        disabled={isDisabled}
+        onClick={fillFromTask}
+      >
+        Fill from my task
+      </button>
+      <Notice tone="warning">
+        The evidence link becomes public and cannot be deleted. The preview link has your task's
+        access token, so anyone can use it to open the work and read the task details and agent
+        messages.
+      </Notice>
+      {filledLink === "" ? (
+        <Notice tone="info" role="status">
+          There is no public link to the work. Upload a screenshot to Pinata and paste its ipfs://
+          link below.
+        </Notice>
+      ) : null}
+      {filledLink && link ? (
+        <Notice tone="info" role="status">
+          {link === filledLink
+            ? "The preview link was added. Open it in a private window to check that it works."
+            : "Your own evidence link is used, not the preview link."}
+        </Notice>
+      ) : null}
       <label className={LABEL}>
         Evidence link (required)
         <input

@@ -15,7 +15,7 @@ export function ClientApp() {
         <MarketplaceCreateTask />
       </div>
       {view === "run" ? <LiveAgentRun /> : null}
-      {view === "preview" ? <ResultPreview /> : null}
+      {view === "preview" ? <ResultPreview onOpenDispute={() => setView("dispute")} /> : null}
       {view === "dispute" ? <DisputeProof /> : null}
     </Layout>
   );

@@ -5,7 +5,7 @@ import { CARD, H3, PageHeader } from "../../components/ui";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { StorePreview } from "../components/StorePreview";
 
-export function ResultPreview() {
+export function ResultPreview({ onOpenDispute }: { onOpenDispute: () => void }) {
   return (
     <section className="space-y-6">
       <PageHeader
@@ -30,7 +30,7 @@ export function ResultPreview() {
             </div>
             <div className={`${CARD} space-y-4`}>
               <h3 className={H3}>Your decision</h3>
-              <ReviewPanel key={task.id} task={task} />
+              <ReviewPanel key={task.id} task={task} onOpenDispute={onOpenDispute} />
             </div>
           </>
         )}
