@@ -10,6 +10,7 @@ import { useTaskAction } from "../hooks/useTaskAction";
 import { taskQueryKey } from "../hooks/useTask";
 import { confirmDispute } from "../lib/taskActions";
 import { ActionStatus } from "./ActionStatus";
+import { ExplorerLink } from "../../components/ExplorerLink";
 
 /** Dispute status and case link from the escrow, plus a way to finish the backend step. */
 export function DisputeSummary({ task, onChain }: { task: TaskRecord; onChain: EscrowTask }) {
@@ -18,7 +19,10 @@ export function DisputeSummary({ task, onChain }: { task: TaskRecord; onChain: E
   const queryClient = useQueryClient();
   const recordedRuling = useRef<string | null>(null);
   const isOpen = onChain.status === EscrowTaskStatus.Disputed;
+  const raisedTx = txHashOf("DisputeRaised");
   const ruledTx = txHashOf("DisputeResolved");
+  const statusProgress =
+    raisedTx && progress.txHash === raisedTx ? { ...progress, txHash: undefined } : progress;
 
   useEffect(() => {
     if (isOpen || !ruledTx || task.status !== TaskStatus.Disputed) return;
@@ -56,6 +60,11 @@ export function DisputeSummary({ task, onChain }: { task: TaskRecord; onChain: E
           Open Kleros case #{onChain.disputeId}
         </a>
       </p>
+      {raisedTx ? (
+        <p>
+          Dispute transaction: <ExplorerLink path={`tx/${raisedTx}`}>{raisedTx}</ExplorerLink>
+        </p>
+      ) : null}
       {isOpen && !task.dispute ? (
         <div className="space-y-2">
           <p className="text-amber-300">
@@ -72,7 +81,7 @@ export function DisputeSummary({ task, onChain }: { task: TaskRecord; onChain: E
           </button>
         </div>
       ) : null}
-      <ActionStatus progress={progress} />
+      <ActionStatus progress={statusProgress} />
     </div>
   );
 }

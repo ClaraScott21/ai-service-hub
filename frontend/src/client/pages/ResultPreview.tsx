@@ -4,7 +4,7 @@ import { ErrorMessage } from "../../components/ErrorMessage";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { StorePreview } from "../components/StorePreview";
 
-export function ResultPreview() {
+export function ResultPreview({ onOpenDispute }: { onOpenDispute: () => void }) {
   return (
     <section className="mx-auto max-w-5xl space-y-6">
       <h2 className="text-xl font-semibold">Result Preview</h2>
@@ -30,7 +30,7 @@ export function ResultPreview() {
             </div>
             <div className="space-y-3">
               <h3 className="text-lg font-semibold">Your decision</h3>
-              <ReviewPanel key={task.id} task={task} />
+              <ReviewPanel key={task.id} task={task} onOpenDispute={onOpenDispute} />
             </div>
           </>
         )}
