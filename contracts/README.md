@@ -1,0 +1,70 @@
+# `/contracts` — Member 1
+
+Hardhat + TypeScript escrow for AgentTrust on Arbitrum Sepolia.
+
+**Owner:** Member 1. Other members and their AI assistants must not edit this folder.
+
+Read `/CLAUDE.md` before changing code.
+
+## What this folder contains
+
+- `contracts/AgentTrustEscrow.sol` — USDC escrow + Kleros V2 arbitrable
+- `contracts/interfaces/IKlerosV2.sol` — `IArbitratorV2`, `IArbitrableV2`, `IEvidenceModule`
+- `contracts/mocks/` — local `MockUSDC` and `MockKlerosCore`
+- `test/AgentTrustEscrow.test.ts`
+- `scripts/deploy.ts` — Arbitrum Sepolia deploy; writes `/shared/abi/AgentTrustEscrow.json`
+
+## Frozen constants
+
+- Chain ID `421614`
+- RPC `https://sepolia-rollup.arbitrum.io/rpc`
+- USDC `0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d`
+- KlerosCore `0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479`
+- DisputeResolver `0xed31bEE8b1F7cE89E93033C0d3B2ccF4cEb27652`
+- EvidenceModule `0xA88A9a25cE7f1d8b3941dA3b322Ba91D009E1397`
+- Court 8, 3 jurors, dispute kit 1
+- Extra data: `abi.encode(8, 3, 1)`
+- Client demo `0xefef200D2b22968fa219B21Ae032713F4799eBD5`
+- Agent demo `0x6c6e5D82892b46382D24bca272da895Acd59dd76`
+
+Arbitration cost is read live from KlerosCore. Never hardcode it.
+
+## Contract API
+
+| Function | Caller | Effect |
+|---|---|---|
+| `createTask(agent, amount, acceptanceCriteriaHash, metadataUri)` | client | Pull USDC, status Funded, emit `TaskCreated` |
+| `submitWork(taskId, deliverableUri)` | assigned agent, Funded | Status Submitted, emit `WorkSubmitted` |
+| `approveWork(taskId)` | client, Submitted | Pay agent, emit `WorkApproved` and `PaymentReleased` |
+| `raiseDispute(taskId, evidenceUri)` payable | client or agent, Submitted | Live fee, `createDispute(2, extraData)`, status Disputed, emit `DisputeRaised` |
+| `rule(disputeID, ruling)` | KlerosCore only | 1 pay agent, 2 refund client, 0 refund client |
+| `getArbitrationCost()` | anyone | Live fee in wei |
+| `getTask(taskId)` | anyone | Task struct |
+
+## AI assistant checklist
+
+1. Stay inside `/contracts`. You may write `/shared/abi/AgentTrustEscrow.json` from the deploy script.
+2. Do not edit `/frontend`, `/backend`, or `/shared/types.ts`.
+3. Keep OpenZeppelin v5 `SafeERC20` and `ReentrancyGuard`.
+4. Keep custom errors and no double payment.
+5. Run tests before claiming the escrow works.
+6. Do not deploy to mainnet.
+
+## Windows cmd
+
+```
+cd contracts
+npm install
+npm test
+copy .env.example .env
+notepad .env
+npx hardhat run scripts/deploy.ts --network arbitrumSepolia
+```
+
+`.env` needs `DEPLOYER_PRIVATE_KEY` (testnet only) and `ARBITRUM_SEPOLIA_RPC_URL`.
+
+## Honesty
+
+Local tests use mocks. A passing `npm test` is not a testnet deployment. After deploy, share the real Arbiscan address. Do not invent a deployed address.
+
+Prior work: Kleros V2 interfaces and the dispute pattern inspired by [kleros-x402](https://github.com/kleros/kleros-x402) (MIT). This escrow is original AgentTrust code.

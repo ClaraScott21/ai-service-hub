@@ -1,0 +1,261 @@
+import { expect } from "chai";
+import { ethers } from "hardhat";
+import { loadFixture } from "@nomicfoundation/hardhat-toolbox/network-helpers";
+import { AgentTrustEscrow, MockKlerosCore, MockUSDC } from "../typechain-types";
+import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
+
+const USDC = (n: string) => ethers.parseUnits(n, 6);
+const FEE = ethers.parseEther("0.00081");
+const CRITERIA = ethers.keccak256(ethers.toUtf8Bytes("Working shoe store with cart and checkout"));
+const METADATA = "ipfs://agenttrust/task-metadata";
+const DELIVERABLE = "ipfs://agenttrust/deliverable";
+const EVIDENCE = "ipfs://agenttrust/evidence";
+
+enum Status {
+  None = 0,
+  Funded = 1,
+  Submitted = 2,
+  Disputed = 3,
+  Released = 4,
+  Refunded = 5,
+}
+
+describe("AgentTrustEscrow", function () {
+  async function deployFixture() {
+    const [client, agent, stranger] = await ethers.getSigners();
+
+    const usdc = (await (await ethers.getContractFactory("MockUSDC")).deploy()) as unknown as MockUSDC;
+    const kleros = (await (
+      await ethers.getContractFactory("MockKlerosCore")
+    ).deploy(FEE)) as unknown as MockKlerosCore;
+    const evidenceModule = stranger.address;
+
+    const escrow = (await (
+      await ethers.getContractFactory("AgentTrustEscrow")
+    ).deploy(await usdc.getAddress(), await kleros.getAddress(), evidenceModule)) as unknown as AgentTrustEscrow;
+
+    await usdc.mint(client.address, USDC("1000"));
+    await usdc.connect(client).approve(await escrow.getAddress(), USDC("1000"));
+
+    return { escrow, usdc, kleros, client, agent, stranger };
+  }
+
+  async function fundedTask() {
+    const ctx = await loadFixture(deployFixture);
+    const tx = await ctx.escrow
+      .connect(ctx.client)
+      .createTask(ctx.agent.address, USDC("25"), CRITERIA, METADATA);
+    await tx.wait();
+    return { ...ctx, taskId: 1n };
+  }
+
+  async function submittedTask() {
+    const ctx = await fundedTask();
+    await ctx.escrow.connect(ctx.agent).submitWork(ctx.taskId, DELIVERABLE);
+    return ctx;
+  }
+
+  describe("happy path", function () {
+    it("createTask -> submitWork -> approveWork releases USDC to the agent", async function () {
+      const { escrow, usdc, client, agent } = await loadFixture(deployFixture);
+
+      await expect(
+        escrow.connect(client).createTask(agent.address, USDC("25"), CRITERIA, METADATA)
+      )
+        .to.emit(escrow, "TaskCreated")
+        .withArgs(1, client.address, agent.address, USDC("25"), CRITERIA, METADATA);
+
+      expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(USDC("25"));
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Funded);
+
+      await expect(escrow.connect(agent).submitWork(1, DELIVERABLE))
+        .to.emit(escrow, "WorkSubmitted")
+        .withArgs(1, agent.address, DELIVERABLE);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Submitted);
+
+      const agentBefore = await usdc.balanceOf(agent.address);
+      await expect(escrow.connect(client).approveWork(1))
+        .to.emit(escrow, "WorkApproved")
+        .withArgs(1, client.address)
+        .and.to.emit(escrow, "PaymentReleased")
+        .withArgs(1, agent.address, USDC("25"));
+
+      expect(await usdc.balanceOf(agent.address)).to.equal(agentBefore + USDC("25"));
+      expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(0);
+      expect(await escrow.getTaskStatus(1)).to.equal(Status.Released);
+    });
+  });
+
+  describe("dispute paths", function () {
+    it("ruling 1 (AgentWins) releases USDC to the agent", async function () {
+      const { escrow, usdc, kleros, client, agent, taskId } = await submittedTask();
+
+      await expect(
+        escrow.connect(client).raiseDispute(taskId, EVIDENCE, { value: FEE })
+      ).to.emit(escrow, "DisputeRaised");
+
+      expect(await escrow.getTaskStatus(taskId)).to.equal(Status.Disputed);
+      expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(USDC("25"));
+
+      const agentBefore = await usdc.balanceOf(agent.address);
+      await expect(kleros.giveRuling(0, 1))
+        .to.emit(escrow, "Ruling")
+        .and.to.emit(escrow, "DisputeResolved")
+        .withArgs(taskId, 0, 1)
+        .and.to.emit(escrow, "PaymentReleased")
+        .withArgs(taskId, agent.address, USDC("25"));
+
+      expect(await usdc.balanceOf(agent.address)).to.equal(agentBefore + USDC("25"));
+      expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(0);
+      expect(await escrow.getTaskStatus(taskId)).to.equal(Status.Released);
+    });
+
+    it("ruling 2 (ClientWins) refunds USDC to the client", async function () {
+      const { escrow, usdc, kleros, client, taskId } = await submittedTask();
+
+      await escrow.connect(client).raiseDispute(taskId, EVIDENCE, { value: FEE });
+
+      const clientBefore = await usdc.balanceOf(client.address);
+      await expect(kleros.giveRuling(0, 2))
+        .to.emit(escrow, "DisputeResolved")
+        .withArgs(taskId, 0, 2)
+        .and.to.emit(escrow, "PaymentRefunded")
+        .withArgs(taskId, client.address, USDC("25"));
+
+      expect(await usdc.balanceOf(client.address)).to.equal(clientBefore + USDC("25"));
+      expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(0);
+      expect(await escrow.getTaskStatus(taskId)).to.equal(Status.Refunded);
+    });
+
+    it("ruling 0 (RefuseToArbitrate) refunds USDC to the client", async function () {
+      const { escrow, usdc, kleros, agent, client, taskId } = await submittedTask();
+
+      await escrow.connect(agent).raiseDispute(taskId, EVIDENCE, { value: FEE });
+
+      const clientBefore = await usdc.balanceOf(client.address);
+      await expect(kleros.giveRuling(0, 0))
+        .to.emit(escrow, "DisputeResolved")
+        .withArgs(taskId, 0, 0)
+        .and.to.emit(escrow, "PaymentRefunded")
+        .withArgs(taskId, client.address, USDC("25"));
+
+      expect(await usdc.balanceOf(client.address)).to.equal(clientBefore + USDC("25"));
+      expect(await escrow.getTaskStatus(taskId)).to.equal(Status.Refunded);
+    });
+  });
+
+  describe("security checks", function () {
+    it("reverts when an unauthorized caller submits, approves, disputes, or rules", async function () {
+      const { escrow, stranger, client, agent, taskId } = await submittedTask();
+
+      await expect(escrow.connect(stranger).submitWork(taskId, DELIVERABLE)).to.be.revertedWithCustomError(
+        escrow,
+        "NotAgent"
+      );
+      await expect(escrow.connect(agent).approveWork(taskId)).to.be.revertedWithCustomError(
+        escrow,
+        "NotClient"
+      );
+      await expect(escrow.connect(stranger).approveWork(taskId)).to.be.revertedWithCustomError(
+        escrow,
+        "NotClient"
+      );
+      await expect(
+        escrow.connect(stranger).raiseDispute(taskId, EVIDENCE, { value: FEE })
+      ).to.be.revertedWithCustomError(escrow, "NotParty");
+      await expect(escrow.connect(stranger).rule(0, 1)).to.be.revertedWithCustomError(
+        escrow,
+        "NotArbitrator"
+      );
+      await expect(escrow.connect(client).rule(0, 1)).to.be.revertedWithCustomError(
+        escrow,
+        "NotArbitrator"
+      );
+    });
+
+    it("reverts when the arbitration fee is insufficient", async function () {
+      const { escrow, client, taskId } = await submittedTask();
+      await expect(
+        escrow.connect(client).raiseDispute(taskId, EVIDENCE, { value: FEE - 1n })
+      ).to.be.revertedWithCustomError(escrow, "InsufficientArbitrationFee");
+    });
+
+    it("reverts on double payment, re-dispute, and a second ruling", async function () {
+      const { escrow, kleros, client, agent, taskId } = await submittedTask();
+
+      await escrow.connect(client).approveWork(taskId);
+      await expect(escrow.connect(client).approveWork(taskId)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+      await expect(
+        escrow.connect(client).raiseDispute(taskId, EVIDENCE, { value: FEE })
+      ).to.be.revertedWithCustomError(escrow, "InvalidStatus");
+
+      const second = await submittedAfterNewTask(escrow, client, agent);
+      await escrow.connect(client).raiseDispute(second, EVIDENCE, { value: FEE });
+      await expect(
+        escrow.connect(agent).raiseDispute(second, EVIDENCE, { value: FEE })
+      ).to.be.revertedWithCustomError(escrow, "InvalidStatus");
+      await expect(escrow.connect(client).approveWork(second)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+
+      await kleros.giveRuling(0, 1);
+      await expect(kleros.giveRuling(0, 1)).to.be.revertedWith("MockKlerosCore: already ruled");
+      await expect(kleros.replayRule(0, 1)).to.be.revertedWithCustomError(
+        escrow,
+        "DisputeAlreadyRuled"
+      );
+    });
+
+    it("refunds excess ETH sent with raiseDispute", async function () {
+      const { escrow, kleros, client, taskId } = await submittedTask();
+      const extra = ethers.parseEther("0.01");
+      const sent = FEE + extra;
+
+      const clientBefore = await ethers.provider.getBalance(client.address);
+      const tx = await escrow.connect(client).raiseDispute(taskId, EVIDENCE, { value: sent });
+      const receipt = await tx.wait();
+      const gas = receipt!.gasUsed * receipt!.gasPrice;
+      const clientAfter = await ethers.provider.getBalance(client.address);
+
+      expect(clientBefore - clientAfter).to.equal(FEE + gas);
+      expect(await ethers.provider.getBalance(await kleros.getAddress())).to.equal(FEE);
+      expect(await ethers.provider.getBalance(await escrow.getAddress())).to.equal(0);
+    });
+
+    it("reads arbitration cost live from KlerosCore instead of a hardcoded fee", async function () {
+      const { escrow, kleros } = await loadFixture(deployFixture);
+      expect(await escrow.getArbitrationCost()).to.equal(FEE);
+
+      const updated = ethers.parseEther("0.002");
+      await kleros.setArbitrationFee(updated);
+      expect(await escrow.getArbitrationCost()).to.equal(updated);
+    });
+
+    it("does not allow withdrawing contested funds while a dispute is open", async function () {
+      const { escrow, usdc, client, agent, taskId } = await submittedTask();
+      await escrow.connect(client).raiseDispute(taskId, EVIDENCE, { value: FEE });
+
+      await expect(escrow.connect(client).approveWork(taskId)).to.be.revertedWithCustomError(
+        escrow,
+        "InvalidStatus"
+      );
+      expect(await usdc.balanceOf(await escrow.getAddress())).to.equal(USDC("25"));
+      expect(await usdc.balanceOf(agent.address)).to.equal(0);
+    });
+  });
+});
+
+async function submittedAfterNewTask(
+  escrow: AgentTrustEscrow,
+  client: HardhatEthersSigner,
+  agent: HardhatEthersSigner
+) {
+  await escrow.connect(client).createTask(agent.address, USDC("10"), CRITERIA, METADATA);
+  const taskId = 2n;
+  await escrow.connect(agent).submitWork(taskId, DELIVERABLE);
+  return taskId;
+}
