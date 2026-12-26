@@ -1,6 +1,6 @@
 import { TaskStatus } from "@shared/types";
 import { CurrentTaskGate } from "../components/CurrentTaskGate";
-import { ErrorMessage } from "../components/ErrorMessage";
+import { ErrorMessage } from "../../components/ErrorMessage";
 import { ReviewPanel } from "../components/ReviewPanel";
 import { StorePreview } from "../components/StorePreview";
 

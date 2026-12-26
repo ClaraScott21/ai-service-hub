@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useConfig } from "wagmi";
 import type { TaskRecord } from "@shared/types";
-import { readEscrowEvents, readEscrowTask } from "../lib/escrowTask";
+import { readEscrowEvents, readEscrowTask } from "../../lib/escrowTask";
 
 export const ESCROW_TASK_KEY = "escrowTask";
 

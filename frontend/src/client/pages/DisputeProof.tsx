@@ -2,14 +2,14 @@ import type { TaskRecord } from "@shared/types";
 import { CHAIN_CONFIG, EscrowTaskStatus } from "@shared/types";
 import { CurrentTaskGate } from "../components/CurrentTaskGate";
 import { DisputeSummary } from "../components/DisputeSummary";
-import { ErrorMessage } from "../components/ErrorMessage";
-import { EvidenceForm } from "../components/EvidenceForm";
-import { ExplorerLink } from "../components/ExplorerLink";
+import { ErrorMessage } from "../../components/ErrorMessage";
+import { EvidenceForm } from "../../components/EvidenceForm";
+import { ExplorerLink } from "../../components/ExplorerLink";
 import { useEscrowTask } from "../hooks/useEscrowTask";
-import { useWallet } from "../hooks/useWallet";
-import { hasDispute, sameAddress } from "../lib/escrowTask";
-import { formatUsdcPrice } from "../lib/format";
-import { paymentErrorText } from "../lib/payment";
+import { useWallet } from "../../hooks/useWallet";
+import { hasDispute, sameAddress } from "../../lib/escrowTask";
+import { formatUsdcPrice } from "../../lib/format";
+import { paymentErrorText } from "../../lib/payment";
 
 const EMPTY_CLASS =
   "rounded border border-dashed border-slate-700 p-6 text-sm text-slate-400";

@@ -1,7 +1,13 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { loadFixture } from "@nomicfoundation/hardhat-toolbox/network-helpers";
-import { AgentTrustEscrow, MockKlerosCore, MockUSDC } from "../typechain-types";
+import {
+  AgentTrustEscrow,
+  MockDisputeTemplateRegistry,
+  MockEvidenceModule,
+  MockKlerosCore,
+  MockUSDC,
+} from "../typechain-types";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 
 const USDC = (n: string) => ethers.parseUnits(n, 6);
@@ -31,16 +37,26 @@ describe("AgentTrustEscrow", function () {
     const kleros = (await (
       await ethers.getContractFactory("MockKlerosCore")
     ).deploy(FEE)) as unknown as MockKlerosCore;
-    const evidenceModule = stranger.address;
+    const evidenceModule = (await (
+      await ethers.getContractFactory("MockEvidenceModule")
+    ).deploy()) as unknown as MockEvidenceModule;
+    const disputeTemplateRegistry = (await (
+      await ethers.getContractFactory("MockDisputeTemplateRegistry")
+    ).deploy()) as unknown as MockDisputeTemplateRegistry;
 
     const escrow = (await (
       await ethers.getContractFactory("AgentTrustEscrow")
-    ).deploy(await usdc.getAddress(), await kleros.getAddress(), evidenceModule)) as unknown as AgentTrustEscrow;
+    ).deploy(
+      await usdc.getAddress(),
+      await kleros.getAddress(),
+      await evidenceModule.getAddress(),
+      await disputeTemplateRegistry.getAddress()
+    )) as unknown as AgentTrustEscrow;
 
     await usdc.mint(client.address, USDC("1000"));
     await usdc.connect(client).approve(await escrow.getAddress(), USDC("1000"));
 
-    return { escrow, usdc, kleros, client, agent, stranger };
+    return { escrow, usdc, kleros, evidenceModule, disputeTemplateRegistry, client, agent, stranger };
   }
 
   async function fundedTask() {
@@ -57,6 +73,102 @@ describe("AgentTrustEscrow", function () {
     await ctx.escrow.connect(ctx.agent).submitWork(ctx.taskId, DELIVERABLE);
     return ctx;
   }
+
+  describe("Kleros template and evidence", function () {
+    it("registers the dispute template in the constructor and stores templateId", async function () {
+      const { escrow, disputeTemplateRegistry } = await loadFixture(deployFixture);
+
+      const templateId = await escrow.templateId();
+      expect(templateId).to.equal(0);
+      expect(await disputeTemplateRegistry.templates()).to.equal(1);
+      expect(await disputeTemplateRegistry.templateTagOf(templateId)).to.equal("AgentTrust");
+      expect(await disputeTemplateRegistry.templateDataMappingsOf(templateId)).to.equal("[]");
+
+      const templateData = await disputeTemplateRegistry.templateDataOf(templateId);
+      expect(templateData).to.equal(await escrow.DISPUTE_TEMPLATE());
+
+      const parsed = JSON.parse(templateData) as {
+        version: string;
+        title: string;
+        description: string;
+        question: string;
+        type: string;
+        answers: { id: string; title: string; description: string }[];
+      };
+      expect(parsed.version).to.equal("1.0");
+      expect(parsed.title).to.equal("AgentTrust AI Service Escrow Dispute");
+      expect(parsed.question).to.equal(
+        "Did the AI agent satisfy the locked acceptance criteria for this AgentTrust task?"
+      );
+      expect(parsed.type).to.equal("single-select");
+      expect(parsed.description).to.match(/acceptance criteria/i);
+      expect(parsed.description).to.match(/Testing Agent/i);
+      expect(parsed.answers).to.deep.equal([
+        {
+          id: "0x1",
+          title: "Pay Agent",
+          description: "Release the escrowed USDC to the AI agent.",
+        },
+        {
+          id: "0x2",
+          title: "Refund Client",
+          description: "Refund the escrowed USDC to the client.",
+        },
+      ]);
+    });
+
+    it("emits DisputeRequest with the registered templateId", async function () {
+      const { escrow, kleros, client, taskId } = await submittedTask();
+      const templateId = await escrow.templateId();
+
+      await expect(escrow.connect(client).raiseDispute(taskId, EVIDENCE, { value: FEE }))
+        .to.emit(escrow, "DisputeRequest")
+        .withArgs(await kleros.getAddress(), 0, taskId, templateId, "");
+    });
+
+    it("forwards raiseDispute evidence to EvidenceModule.submitEvidence", async function () {
+      const { escrow, evidenceModule, client, taskId } = await submittedTask();
+
+      await expect(escrow.connect(client).raiseDispute(taskId, EVIDENCE, { value: FEE }))
+        .to.emit(evidenceModule, "Evidence")
+        .withArgs(taskId, await escrow.getAddress(), EVIDENCE);
+
+      expect(await evidenceModule.lastExternalDisputeID()).to.equal(taskId);
+      expect(await evidenceModule.lastEvidence()).to.equal(EVIDENCE);
+      expect(await evidenceModule.submissionCount()).to.equal(1);
+    });
+
+    it("forwards submitEvidence URIs to EvidenceModule.submitEvidence", async function () {
+      const { escrow, evidenceModule, client, agent, taskId } = await submittedTask();
+      await escrow.connect(client).raiseDispute(taskId, EVIDENCE, { value: FEE });
+
+      await expect(escrow.connect(agent).submitEvidence(taskId, COUNTER_EVIDENCE))
+        .to.emit(evidenceModule, "Evidence")
+        .withArgs(taskId, await escrow.getAddress(), COUNTER_EVIDENCE)
+        .and.to.emit(escrow, "Evidence")
+        .withArgs(taskId, agent.address, COUNTER_EVIDENCE)
+        .and.to.emit(escrow, "CounterEvidenceSubmitted")
+        .withArgs(taskId, 0, agent.address, COUNTER_EVIDENCE);
+
+      expect(await evidenceModule.lastExternalDisputeID()).to.equal(taskId);
+      expect(await evidenceModule.lastEvidence()).to.equal(COUNTER_EVIDENCE);
+      expect(await evidenceModule.submissionCount()).to.equal(2);
+    });
+
+    it("reverts constructor deployment when DisputeTemplateRegistry is the zero address", async function () {
+      const { usdc, kleros, evidenceModule } = await loadFixture(deployFixture);
+      const factory = await ethers.getContractFactory("AgentTrustEscrow");
+
+      await expect(
+        factory.deploy(
+          await usdc.getAddress(),
+          await kleros.getAddress(),
+          await evidenceModule.getAddress(),
+          ethers.ZeroAddress
+        )
+      ).to.be.revertedWithCustomError(factory, "ZeroAddress");
+    });
+  });
 
   describe("happy path", function () {
     it("createTask -> submitWork -> approveWork releases USDC to the agent", async function () {

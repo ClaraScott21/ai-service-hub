@@ -1,7 +1,7 @@
 import type { TaskRecord } from "@shared/types";
 import { EscrowTaskStatus } from "@shared/types";
-import type { EscrowTask } from "../lib/escrowTask";
-import { klerosCaseUrl, rulingText } from "../lib/escrowTask";
+import type { EscrowTask } from "../../lib/escrowTask";
+import { klerosCaseUrl, rulingText } from "../../lib/escrowTask";
 import { useTaskAction } from "../hooks/useTaskAction";
 import { confirmDispute } from "../lib/taskActions";
 import { ActionStatus } from "./ActionStatus";

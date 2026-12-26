@@ -2,16 +2,16 @@ import type { TaskRecord } from "@shared/types";
 import { EscrowTaskStatus, TaskStatus } from "@shared/types";
 import { useEscrowTask } from "../hooks/useEscrowTask";
 import { useTaskAction } from "../hooks/useTaskAction";
-import { useWallet } from "../hooks/useWallet";
-import { hasDispute, sameAddress } from "../lib/escrowTask";
-import { formatUsdcPrice } from "../lib/format";
-import { paymentErrorText } from "../lib/payment";
+import { useWallet } from "../../hooks/useWallet";
+import { hasDispute, sameAddress } from "../../lib/escrowTask";
+import { formatUsdcPrice } from "../../lib/format";
+import { paymentErrorText } from "../../lib/payment";
 import { approveWork } from "../lib/taskActions";
 import { ActionStatus } from "./ActionStatus";
 import { DisputeForm } from "./DisputeForm";
 import { DisputeSummary } from "./DisputeSummary";
-import { ErrorMessage } from "./ErrorMessage";
-import { ExplorerLink } from "./ExplorerLink";
+import { ErrorMessage } from "../../components/ErrorMessage";
+import { ExplorerLink } from "../../components/ExplorerLink";
 
 /** Approve or dispute. The escrow, not the backend, decides which one is possible. */
 export function ReviewPanel({ task }: { task: TaskRecord }) {

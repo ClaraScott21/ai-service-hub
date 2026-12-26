@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { TaskRecord } from "@shared/types";
 import { useCurrentTask } from "../context/CurrentTaskContext";
 import { useTask } from "../hooks/useTask";
-import { ErrorMessage } from "./ErrorMessage";
+import { ErrorMessage } from "../../components/ErrorMessage";
 
 /** Handles no task, loading and error, then shows the page for the current task. */
 export function CurrentTaskGate({ children }: { children: (task: TaskRecord) => ReactNode }) {

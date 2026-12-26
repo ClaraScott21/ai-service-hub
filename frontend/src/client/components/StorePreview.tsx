@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { TaskRecord } from "@shared/types";
-import { API_BASE } from "../api/client";
-import { ErrorMessage } from "./ErrorMessage";
+import { API_BASE } from "../../api/client";
+import { ErrorMessage } from "../../components/ErrorMessage";
 
 function previewUrlOf(task: TaskRecord): URL | null {
   const website = task.deliverables.find(

@@ -4,7 +4,12 @@ pragma solidity ^0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {IArbitrableV2, IArbitratorV2, IEvidenceModule} from "./interfaces/IKlerosV2.sol";
+import {
+    IArbitrableV2,
+    IArbitratorV2,
+    IDisputeTemplateRegistry,
+    IEvidenceModule
+} from "./interfaces/IKlerosV2.sol";
 
 /**
  * @title AgentTrustEscrow
@@ -62,7 +67,15 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
     IERC20 public immutable usdc;
     IArbitratorV2 public immutable klerosCore;
     IEvidenceModule public immutable evidenceModule;
+    IDisputeTemplateRegistry public immutable disputeTemplateRegistry;
+    uint256 public immutable templateId;
     bytes public arbitratorExtraData;
+
+    /// @dev Official Kleros V2 single-select template registered at construction.
+    string public constant DISPUTE_TEMPLATE_TAG = "AgentTrust";
+    string public constant DISPUTE_TEMPLATE_MAPPINGS = "[]";
+    string public constant DISPUTE_TEMPLATE =
+        '{"version":"1.0","title":"AgentTrust AI Service Escrow Dispute","description":"The client locked USDC in the AgentTrust escrow for an AI agent task with hashed acceptance criteria. Jurors should review the submitted evidence: the acceptance criteria, the deliverable, the Testing Agent report, and any agent counter-evidence.","question":"Did the AI agent satisfy the locked acceptance criteria for this AgentTrust task?","type":"single-select","answers":[{"id":"0x1","title":"Pay Agent","description":"Release the escrowed USDC to the AI agent."},{"id":"0x2","title":"Refund Client","description":"Refund the escrowed USDC to the client."}],"arbitratorChainID":"421614","arbitratorAddress":"0xE8442307d36e9bf6aB27F1A009F95CE8E11C3479","category":"Escrow","lang":"en_US"}';
 
     uint256 public nextTaskId;
     mapping(uint256 => Task) private tasks;
@@ -116,15 +129,32 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
     error ReviewWindowTooShort(uint256 provided, uint256 minimum);
     error ReviewWindowNotElapsed(uint256 currentTime, uint256 deadline);
 
-    constructor(address _usdc, address _klerosCore, address _evidenceModule) {
-        if (_usdc == address(0) || _klerosCore == address(0) || _evidenceModule == address(0)) {
+    constructor(
+        address _usdc,
+        address _klerosCore,
+        address _evidenceModule,
+        address _disputeTemplateRegistry
+    ) {
+        if (
+            _usdc == address(0) ||
+            _klerosCore == address(0) ||
+            _evidenceModule == address(0) ||
+            _disputeTemplateRegistry == address(0)
+        ) {
             revert ZeroAddress();
         }
         usdc = IERC20(_usdc);
         klerosCore = IArbitratorV2(_klerosCore);
         evidenceModule = IEvidenceModule(_evidenceModule);
+        disputeTemplateRegistry = IDisputeTemplateRegistry(_disputeTemplateRegistry);
         arbitratorExtraData = abi.encode(COURT_ID, MIN_JURORS, DISPUTE_KIT_ID);
         nextTaskId = 1;
+
+        templateId = disputeTemplateRegistry.setDisputeTemplate(
+            DISPUTE_TEMPLATE_TAG,
+            DISPUTE_TEMPLATE,
+            DISPUTE_TEMPLATE_MAPPINGS
+        );
     }
 
     /// @notice Client locks USDC and assigns an agent. Caller must have approved this contract.
@@ -231,8 +261,12 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
         task.disputeId = disputeId;
         disputeToTask[disputeId] = taskId;
 
+        // Live Arbitrum Sepolia EvidenceModule keys evidence by _externalDisputeID.
+        // DisputeRequest uses taskId as that ID, so Court indexes this group.
+        evidenceModule.submitEvidence(taskId, evidenceUri);
+
         emit DisputeRaised(taskId, disputeId, msg.sender, evidenceUri, cost);
-        emit DisputeRequest(klerosCore, disputeId, taskId, 0, "");
+        emit DisputeRequest(klerosCore, disputeId, taskId, templateId, "");
         emit Evidence(taskId, msg.sender, evidenceUri);
 
         if (msg.value > cost) {
@@ -285,6 +319,8 @@ contract AgentTrustEscrow is IArbitrableV2, ReentrancyGuard {
             revert InvalidStatus(TaskStatus.Disputed, task.status);
         }
         if (bytes(evidenceUri).length == 0) revert EmptyUri();
+
+        evidenceModule.submitEvidence(taskId, evidenceUri);
 
         emit Evidence(taskId, msg.sender, evidenceUri);
         emit CounterEvidenceSubmitted(taskId, task.disputeId, msg.sender, evidenceUri);

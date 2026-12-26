@@ -1,6 +1,6 @@
 import type { ActionProgress, ActionStep } from "../lib/taskActions";
-import { ErrorMessage } from "./ErrorMessage";
-import { ExplorerLink } from "./ExplorerLink";
+import { ErrorMessage } from "../../components/ErrorMessage";
+import { ExplorerLink } from "../../components/ExplorerLink";
 
 const STEP_TEXT: Record<ActionStep, string> = {
   checking: "Checking the task on the blockchain…",

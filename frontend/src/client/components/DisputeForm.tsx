@@ -4,9 +4,9 @@ import { formatEther } from "viem";
 import { useConfig } from "wagmi";
 import type { ActionContext, ActionResult } from "../lib/taskActions";
 import { raiseDispute, readArbitrationCost } from "../lib/taskActions";
-import { evidenceLinkProblem } from "../lib/evidence";
-import { paymentErrorText } from "../lib/payment";
-import { ErrorMessage } from "./ErrorMessage";
+import { evidenceLinkProblem } from "../../lib/evidence";
+import { paymentErrorText } from "../../lib/payment";
+import { ErrorMessage } from "../../components/ErrorMessage";
 
 export function DisputeForm({
   isDisabled,

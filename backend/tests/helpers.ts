@@ -5,6 +5,7 @@ import { resetPlanRateLimitForTests } from "../src/middleware/planRateLimit";
 import { setChainVerifierForTests, type ChainVerifier } from "../src/services/chain";
 import { setLlmClientForTests, type LlmClient } from "../src/services/llm";
 import { setPinataClientForTests, type PinataClient } from "../src/services/pinata";
+import { resetDeveloperAgentsForTests } from "../src/agents/registry";
 import { taskStore } from "../src/store/memory";
 import { reputationStore } from "../src/store/reputation";
 import {
@@ -38,6 +39,7 @@ export function installMocks(options?: {
 }) {
   taskStore.resetForTests();
   reputationStore.resetForTests();
+  resetDeveloperAgentsForTests();
   resetPlanRateLimitForTests();
   setLlmClientForTests(
     options?.llm || {

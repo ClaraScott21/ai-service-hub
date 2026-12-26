@@ -1,7 +1,7 @@
 import { ReactNode } from "react";
 import { useCurrentTask } from "../context/CurrentTaskContext";
 import { CHAIN_CONFIG } from "@shared/types";
-import { WalletControls } from "./WalletControls";
+import { WalletControls } from "../../components/WalletControls";
 
 const VIEWS = [
   { id: "marketplace", label: "Marketplace / Create Task" },

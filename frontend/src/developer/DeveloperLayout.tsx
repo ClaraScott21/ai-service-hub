@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { WalletControls } from "./WalletControls";
+import { WalletControls } from "../components/WalletControls";
 
 const MENU = [
   { href: "#jobs", label: "My Jobs" },

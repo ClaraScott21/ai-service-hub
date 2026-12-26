@@ -1,7 +1,7 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConfig } from "wagmi";
 import type { TaskRecord } from "@shared/types";
-import { paymentErrorText } from "../lib/payment";
+import { paymentErrorText } from "../../lib/payment";
 import type { ActionContext, ActionProgress, ActionResult } from "../lib/taskActions";
 import { ESCROW_TASK_KEY } from "./useEscrowTask";
 import { taskQueryKey } from "./useTask";

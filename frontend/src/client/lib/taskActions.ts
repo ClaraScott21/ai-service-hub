@@ -3,11 +3,11 @@ import type { Config } from "wagmi";
 import { getAccount } from "wagmi/actions";
 import type { DisputeTaskRequest, DisputeTaskResponse, Hex, TaskRecord } from "@shared/types";
 import { CHAIN_CONFIG, EscrowTaskStatus, TaskStatus } from "@shared/types";
-import { api, ApiRequestError } from "../api/client";
-import { ESCROW_ABI, ESCROW_ADDRESS } from "../config/escrow";
-import { readEscrowEvents, readEscrowTask, sameAddress } from "./escrowTask";
-import { evidenceLinkProblem } from "./evidence";
-import { arbitrumClient, sendTx } from "./sendTx";
+import { api, ApiRequestError } from "../../api/client";
+import { ESCROW_ABI, ESCROW_ADDRESS } from "../../config/escrow";
+import { readEscrowEvents, readEscrowTask, sameAddress } from "../../lib/escrowTask";
+import { evidenceLinkProblem } from "../../lib/evidence";
+import { arbitrumClient, sendTx } from "../../lib/sendTx";
 
 export type ActionStep = "checking" | "wallet" | "network" | "backend";
 

@@ -1,16 +1,16 @@
 import { FormEvent, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { PlanTaskRequest } from "@shared/types";
-import { api, ApiRequestError } from "../api/client";
+import { api, ApiRequestError } from "../../api/client";
 import { AgentCard } from "../components/AgentCard";
-import { ErrorMessage } from "../components/ErrorMessage";
+import { ErrorMessage } from "../../components/ErrorMessage";
 import { PlanSummary } from "../components/PlanSummary";
 import { useCurrentTask } from "../context/CurrentTaskContext";
 import { useAgents } from "../hooks/useAgents";
 import { useIsPaying } from "../hooks/usePayment";
 import { taskQueryKey, useTask } from "../hooks/useTask";
-import { useWallet } from "../hooks/useWallet";
-import { formatUsdcPrice, parseUsdcInput } from "../lib/format";
+import { useWallet } from "../../hooks/useWallet";
+import { formatUsdcPrice, parseUsdcInput } from "../../lib/format";
 
 const FIELD_CLASS = "mt-1 w-full rounded border border-slate-700 bg-slate-900 p-3";
 
