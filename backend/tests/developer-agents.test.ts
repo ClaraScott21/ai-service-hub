@@ -34,6 +34,11 @@ async function startWebhookServer(
     for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     const text = Buffer.concat(chunks).toString("utf8");
     const parsed = text ? JSON.parse(text) : null;
+    if (parsed?.action === "verify_webhook") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ challenge: parsed.challenge }));
+      return;
+    }
     capture.calls.push(parsed);
     const result = handler(parsed);
     if (result.delayMs) {

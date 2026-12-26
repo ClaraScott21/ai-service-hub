@@ -7,6 +7,7 @@ import { isDatabaseEnabled, sql } from "./db";
 export interface PersistedDeveloperAgent {
   profile: Omit<AgentProfile, "reputation" | "status">;
   endpointUrl: string;
+  webhookVerified?: boolean;
 }
 
 let pending: Promise<void> = Promise.resolve();

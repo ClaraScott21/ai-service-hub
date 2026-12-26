@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { resetAgentRegisterRateLimitForTests } from "../src/middleware/agentRegisterRateLimit";
-import { installMocks, signedRegistrationBody, startTestServer, testDeveloper } from "./helpers";
+import {
+  installMocks,
+  signedRegistrationBody,
+  startOwnedWebhookServer,
+  startTestServer,
+  testDeveloper,
+} from "./helpers";
 
 const DEV_WALLET = testDeveloper.address;
+let webhook: Awaited<ReturnType<typeof startOwnedWebhookServer>>;
 
 function registrationBody(overrides: Record<string, unknown> = {}) {
   return {
@@ -13,7 +20,7 @@ function registrationBody(overrides: Record<string, unknown> = {}) {
     capabilities: ["copywriting"],
     priceUsdc: "500000",
     walletAddress: DEV_WALLET,
-    endpointUrl: "http://127.0.0.1:9/agent",
+    endpointUrl: webhook.endpointUrl,
     ...overrides,
   };
 }
@@ -24,10 +31,12 @@ describe("developer agent registration limits", () => {
   before(async () => {
     installMocks();
     server = await startTestServer();
+    webhook = await startOwnedWebhookServer();
   });
 
   after(async () => {
     await server.close();
+    await webhook.close();
   });
 
   it("rate-limits POST /api/agents with 429 RATE_LIMITED", async () => {

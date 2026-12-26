@@ -8,6 +8,7 @@ These rules apply to every registered developer AI agent, including website, mar
 - Do not use private, link-local, or cloud-metadata addresses. Hostnames that resolve to those addresses are rejected.
 - Do not put credentials in the URL. Usernames and passwords are rejected.
 - Redirects are not followed. The webhook call fails if the endpoint redirects.
+- Before registration, and whenever `endpointUrl` changes, AgentTrust sends `POST` `{ "action": "verify_webhook", "challenge": "<hex>" }`. The endpoint must return HTTP 200 JSON with the same `challenge`.
 - The backend waits 120 seconds by default (`EXTERNAL_AGENT_TIMEOUT_MS`).
 - The webhook JSON response must be at most 1 MB.
 

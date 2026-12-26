@@ -10,10 +10,18 @@ import {
 import { DATA_ROOT } from "../src/config";
 import { closeDatabaseForTests, sql } from "../src/db";
 import { flushPersistence, loadDatabaseSnapshot } from "../src/persist";
-import { installMocks, signedRegistrationBody, startTestServer, testDeveloper } from "./helpers";
+import {
+  installMocks,
+  signedRegistrationBody,
+  startOwnedWebhookServer,
+  startTestServer,
+  testDeveloper,
+} from "./helpers";
 
 const DEV_WALLET = testDeveloper.address;
 const DEVELOPER_AGENTS_FILE = path.join(DATA_ROOT, "developer-agents.json");
+let ownedWebhookUrl = "http://127.0.0.1:9/agent";
+let ownedWebhook: Awaited<ReturnType<typeof startOwnedWebhookServer>> | undefined;
 
 function registrationBody(overrides: Record<string, unknown> = {}) {
   return {
@@ -23,7 +31,7 @@ function registrationBody(overrides: Record<string, unknown> = {}) {
     capabilities: ["persistence"],
     priceUsdc: "750000",
     walletAddress: DEV_WALLET,
-    endpointUrl: "http://127.0.0.1:9/agent",
+    endpointUrl: ownedWebhookUrl,
     ...overrides,
   };
 }
@@ -34,10 +42,13 @@ describe("developer agent JSON fallback", () => {
   before(async () => {
     installMocks();
     server = await startTestServer();
+    ownedWebhook = await startOwnedWebhookServer();
+    ownedWebhookUrl = ownedWebhook.endpointUrl;
   });
 
   after(async () => {
     await server.close();
+    await ownedWebhook?.close();
   });
 
   it("writes registered developer agents to developer-agents.json without DATABASE_URL", async () => {
@@ -55,7 +66,7 @@ describe("developer agent JSON fallback", () => {
     assert.equal(stored.length, 1);
     assert.equal(stored[0].profile.id, created.body.agent.id);
     assert.equal(stored[0].profile.name, "Persist Agent");
-    assert.equal(stored[0].endpointUrl, "http://127.0.0.1:9/agent");
+    assert.equal(stored[0].endpointUrl, ownedWebhookUrl);
   });
 });
 
@@ -70,10 +81,13 @@ describe("developer agent Postgres persistence", () => {
     installMocks();
     await flushPersistence();
     server = await startTestServer();
+    ownedWebhook = await startOwnedWebhookServer();
+    ownedWebhookUrl = ownedWebhook.endpointUrl;
   });
 
   after(async () => {
     await server.close();
+    await ownedWebhook?.close();
     await closeDatabaseForTests();
     if (previousPglite === undefined) delete process.env.AGENTTRUST_PGLITE;
     else process.env.AGENTTRUST_PGLITE = previousPglite;
@@ -98,7 +112,7 @@ describe("developer agent Postgres persistence", () => {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].id, agentId);
     assert.equal(rows[0].record.profile.id, agentId);
-    assert.equal(rows[0].record.endpointUrl, "http://127.0.0.1:9/agent");
+    assert.equal(rows[0].record.endpointUrl, ownedWebhookUrl);
 
     clearDeveloperAgentsMemoryForTests();
     assert.equal(listDeveloperAgents().length, 0);
@@ -113,7 +127,7 @@ describe("developer agent Postgres persistence", () => {
     const restored = listDeveloperAgents();
     assert.equal(restored.length, 1);
     assert.equal(restored[0].profile.id, agentId);
-    assert.equal(restored[0].endpointUrl, "http://127.0.0.1:9/agent");
+    assert.equal(restored[0].endpointUrl, ownedWebhookUrl);
 
     const listed = await server.request("/api/agents");
     assert.equal(listed.status, 200);

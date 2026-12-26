@@ -10,12 +10,18 @@ import { chainVerifier } from "../services/chain";
 import { flushPersistence } from "../persist";
 import { reputationStore } from "../store/reputation";
 import { taskStore } from "../store/memory";
-import { runExternalAgentWebhook } from "../services/externalAgent";
+import { runExternalAgentWebhook, verifyExternalAgentWebhook } from "../services/externalAgent";
 import { runBackendAgent } from "./backend-agent";
 import { runFrontendAgent } from "./frontend";
 import { recordMessage } from "./messages";
 import { validateDeveloperDeliverableStructure } from "./non-website-verify";
-import { getAgentEndpointUrl, isPreRegisteredAgentId, setAgentBusy } from "./registry";
+import {
+  getAgentEndpointUrl,
+  isDeveloperWebhookVerified,
+  isPreRegisteredAgentId,
+  markDeveloperWebhookVerified,
+  setAgentBusy,
+} from "./registry";
 import { runTestingAgent } from "./testing";
 
 function updateSubtask(
@@ -93,6 +99,28 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
     for (const agentId of selected) {
       if (isPreRegisteredAgentId(agentId)) continue;
       const endpointUrl = getAgentEndpointUrl(agentId);
+      if (endpointUrl && !isDeveloperWebhookVerified(agentId)) {
+        try {
+          await verifyExternalAgentWebhook(endpointUrl);
+          markDeveloperWebhookVerified(agentId);
+        } catch (error) {
+          const summary =
+            error instanceof Error ? error.message : `Registered agent ${agentId} webhook is not verified.`;
+          recordMessage({
+            taskId,
+            fromAgent: agentId,
+            toAgent: "orchestrator",
+            action: "deliverable_ready",
+            status: "failed",
+            summary,
+          });
+          reputationStore.adjust(selected, -5);
+          return taskStore.set({
+            ...updateSubtask(task, agentId, SubtaskStatus.Failed),
+            status: TaskStatus.Failed,
+          });
+        }
+      }
       const subtask = task.subtasks.find((item) => item.assignedAgent === agentId);
       task = taskStore.set(updateSubtask(task, agentId, SubtaskStatus.Running));
       recordMessage({

@@ -23,6 +23,31 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { createDispatchingLlm } from "./mock-site-llm";
 
+export async function startOwnedWebhookServer() {
+  const server = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const text = Buffer.concat(chunks).toString("utf8");
+    const parsed = text ? JSON.parse(text) : null;
+    res.writeHead(200, { "content-type": "application/json" });
+    if (parsed?.action === "verify_webhook") {
+      res.end(JSON.stringify({ challenge: parsed.challenge }));
+      return;
+    }
+    res.end(JSON.stringify({ status: "completed", summary: "unused" }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    endpointUrl: `http://127.0.0.1:${port}/agent`,
+    async close() {
+      await new Promise<void>((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve()))
+      );
+    },
+  };
+}
+
 export const TEST_DEVELOPER_KEY =
   "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" as const;
 export const testDeveloper = privateKeyToAccount(TEST_DEVELOPER_KEY);
