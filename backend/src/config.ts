@@ -40,6 +40,11 @@ export function getGrokApiKey(): string | undefined {
   return value ? value : undefined;
 }
 
+export function getGeminiApiKey(): string | undefined {
+  const value = process.env.GEMINI_API_KEY?.trim();
+  return value ? value : undefined;
+}
+
 export function getClaudeModel(): string {
   return process.env.CLAUDE_MODEL?.trim() || "claude-sonnet-4-5";
 }
@@ -48,13 +53,18 @@ export function getGrokModel(): string {
   return process.env.GROK_MODEL?.trim() || "grok-3";
 }
 
-export function getLlmProvider(): "claude" | "grok" | null {
+export function getGeminiModel(): string {
+  return process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+}
+
+export function getLlmProvider(): "claude" | "grok" | "gemini" | null {
   const explicit = process.env.LLM_PROVIDER?.trim().toLowerCase();
-  if (explicit === "claude" || explicit === "grok") {
+  if (explicit === "claude" || explicit === "grok" || explicit === "gemini") {
     return explicit;
   }
   if (getClaudeApiKey()) return "claude";
   if (getGrokApiKey()) return "grok";
+  if (getGeminiApiKey()) return "gemini";
   return null;
 }
 

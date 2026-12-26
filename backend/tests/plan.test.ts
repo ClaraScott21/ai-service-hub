@@ -85,9 +85,11 @@ describe("POST /api/tasks/plan", () => {
     setLlmClientForTests(null);
     const previousClaude = process.env.CLAUDE_API_KEY;
     const previousGrok = process.env.GROK_API_KEY;
+    const previousGemini = process.env.GEMINI_API_KEY;
     const previousProvider = process.env.LLM_PROVIDER;
     delete process.env.CLAUDE_API_KEY;
     delete process.env.GROK_API_KEY;
+    delete process.env.GEMINI_API_KEY;
     delete process.env.LLM_PROVIDER;
 
     const result = await server.request("/api/tasks/plan", {
@@ -102,6 +104,7 @@ describe("POST /api/tasks/plan", () => {
 
     if (previousClaude) process.env.CLAUDE_API_KEY = previousClaude;
     if (previousGrok) process.env.GROK_API_KEY = previousGrok;
+    if (previousGemini) process.env.GEMINI_API_KEY = previousGemini;
     if (previousProvider) process.env.LLM_PROVIDER = previousProvider;
     installMocks();
 

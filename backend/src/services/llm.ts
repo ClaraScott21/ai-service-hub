@@ -1,6 +1,8 @@
 import {
   getClaudeApiKey,
   getClaudeModel,
+  getGeminiApiKey,
+  getGeminiModel,
   getGrokApiKey,
   getGrokModel,
   getLlmProvider,
@@ -17,7 +19,7 @@ export function setLlmClientForTests(client: LlmClient | null): void {
   overrideClient = client;
 }
 
-function extractJson(text: string): unknown {
+export function extractJson(text: string): unknown {
   const trimmed = text.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : trimmed;
@@ -113,6 +115,77 @@ async function callGrok(system: string, user: string): Promise<unknown> {
   return extractJson(text);
 }
 
+interface GeminiGenerateContentResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string }>;
+    };
+  }>;
+}
+
+export function extractGeminiText(body: unknown): string | undefined {
+  if (!body || typeof body !== "object") return undefined;
+  const parts = (body as GeminiGenerateContentResponse).candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return undefined;
+  const text = parts
+    .map((part) => (typeof part?.text === "string" ? part.text : ""))
+    .join("")
+    .trim();
+  return text ? text : undefined;
+}
+
+export function parseGeminiResponse(body: unknown): unknown {
+  const text = extractGeminiText(body);
+  if (!text) {
+    throw new HttpError(502, "LLM_EMPTY_RESPONSE", "Gemini API returned no text");
+  }
+  return extractJson(text);
+}
+
+async function callGemini(system: string, user: string): Promise<unknown> {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new HttpError(503, "LLM_NOT_CONFIGURED", "GEMINI_API_KEY is not set in backend/.env");
+  }
+
+  const model = getGeminiModel();
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: system }],
+        },
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: user }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0,
+          responseMimeType: "application/json",
+        },
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const details = await response.text();
+    throw new HttpError(502, "LLM_REQUEST_FAILED", "Gemini API request failed", {
+      status: response.status,
+      details: details.slice(0, 500),
+    });
+  }
+
+  return parseGeminiResponse(await response.json());
+}
+
 export const llmClient: LlmClient = {
   async completeJson(system: string, user: string): Promise<unknown> {
     if (overrideClient) return overrideClient.completeJson(system, user);
@@ -122,10 +195,11 @@ export const llmClient: LlmClient = {
       throw new HttpError(
         503,
         "LLM_NOT_CONFIGURED",
-        "Set CLAUDE_API_KEY or GROK_API_KEY in backend/.env. The Orchestrator will not invent a plan."
+        "Set CLAUDE_API_KEY, GROK_API_KEY, or GEMINI_API_KEY in backend/.env. The Orchestrator will not invent a plan."
       );
     }
     if (provider === "claude") return callClaude(system, user);
+    if (provider === "gemini") return callGemini(system, user);
     return callGrok(system, user);
   },
 };
