@@ -140,6 +140,13 @@ export function parseGeminiResponse(body: unknown): unknown {
   return extractJson(text);
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const RETRYABLE_GEMINI_STATUSES = new Set([429, 500, 502, 503, 504]);
+const GEMINI_RETRY_DELAYS_MS = [4000, 8000, 12000];
+
 async function callGemini(system: string, user: string): Promise<unknown> {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
@@ -147,40 +154,56 @@ async function callGemini(system: string, user: string): Promise<unknown> {
   }
 
   const model = getGeminiModel();
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const payload = JSON.stringify({
+    systemInstruction: {
+      parts: [{ text: system }],
+    },
+    contents: [
+      {
+        role: "user",
+        parts: [{ text: user }],
+      },
+    ],
+    generationConfig: {
+      temperature: 0,
+      responseMimeType: "application/json",
+    },
+  });
+
+  let lastStatus = 0;
+  for (let attempt = 0; attempt <= GEMINI_RETRY_DELAYS_MS.length; attempt += 1) {
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "x-goog-api-key": apiKey,
       },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: system }],
-        },
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: user }],
-          },
-        ],
-        generationConfig: {
-          temperature: 0,
-          responseMimeType: "application/json",
-        },
-      }),
-    }
-  );
+      body: payload,
+    });
 
-  if (!response.ok) {
-    await response.text();
-    throw new HttpError(502, "LLM_REQUEST_FAILED", "Gemini API request failed", {
+    if (response.ok) {
+      return parseGeminiResponse(await response.json());
+    }
+
+    lastStatus = response.status;
+    const errText = await response.text().catch(() => "");
+    if (RETRYABLE_GEMINI_STATUSES.has(response.status) && attempt < GEMINI_RETRY_DELAYS_MS.length) {
+      const waitMs = GEMINI_RETRY_DELAYS_MS[attempt];
+      console.warn(`[llm] Gemini HTTP ${response.status} on ${model}; retrying in ${waitMs}ms...`);
+      await sleep(waitMs);
+      continue;
+    }
+
+    console.error(`[llm] Gemini HTTP ${response.status} on ${model}: ${errText.slice(0, 300)}`);
+    throw new HttpError(502, "LLM_REQUEST_FAILED", `Gemini API request failed (HTTP ${response.status})`, {
       status: response.status,
     });
   }
 
-  return parseGeminiResponse(await response.json());
+  throw new HttpError(502, "LLM_REQUEST_FAILED", `Gemini API request failed (HTTP ${lastStatus})`, {
+    status: lastStatus,
+  });
 }
 
 export const llmClient: LlmClient = {
