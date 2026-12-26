@@ -1488,6 +1488,13 @@ var import_express7 = __toESM(require("express"));
 // backend/src/routes/agents.ts
 var import_express = require("express");
 
+// backend/src/services/test-ai-label.ts
+var TEST_AI_LABEL = "TEST AI";
+function labelTestAi(text) {
+  if (!isMockLlmEnabled() || text.startsWith(TEST_AI_LABEL)) return text;
+  return `${TEST_AI_LABEL}: ${text}`;
+}
+
 // backend/src/store/memory.ts
 var import_fs6 = __toESM(require("fs"));
 var import_path6 = __toESM(require("path"));
@@ -1578,1186 +1585,33 @@ var taskStore = {
   }
 };
 
-// backend/src/agents/jobs.ts
-var UNFUNDED_STATUSES = /* @__PURE__ */ new Set([
-  "draft" /* Draft */,
-  "planned" /* Planned */,
-  "awaiting_funding" /* AwaitingFunding */
-]);
-function agentPriceInTask(agentId, subtasks) {
-  const assigned = subtasks.filter((subtask) => subtask.assignedAgent === agentId);
-  if (assigned.length === 0) return void 0;
-  return assigned.reduce((sum, subtask) => sum + BigInt(subtask.priceUsdc), 0n).toString();
+// backend/src/agents/messages.ts
+function recordMessage(input) {
+  const message = input.summary ? { ...input, summary: labelTestAi(input.summary) } : input;
+  taskStore.appendMessage(message.taskId, message);
+  const log = taskStore.getMessages(message.taskId);
+  writeTaskFile(message.taskId, "messages.json", JSON.stringify(log, null, 2));
+  return message;
 }
-function listFundedJobsForAgent(agentId) {
-  const agent = getAgentById(agentId);
-  if (!agent) {
-    throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
-  }
-  const jobs = [];
-  for (const task of taskStore.list()) {
-    if (!task.onChainTaskId) continue;
-    if (UNFUNDED_STATUSES.has(task.status)) continue;
-    const assignedPrice = agentPriceInTask(agentId, task.subtasks);
-    const selected = task.selectedAgents.includes(agentId);
-    if (assignedPrice === void 0 && !selected) continue;
-    jobs.push({
-      taskId: task.id,
-      onChainTaskId: task.onChainTaskId,
-      priceUsdc: assignedPrice ?? agent.priceUsdc,
-      status: task.status,
-      createdAt: task.createdAt
-    });
-  }
-  jobs.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-  return jobs;
+function errorSummary(error) {
+  if (error instanceof Error && error.message.trim()) return error.message;
+  const text = String(error).trim();
+  return text || "Agent failed with an empty error message";
 }
-
-// backend/src/middleware/agentRegisterRateLimit.ts
-var buckets = /* @__PURE__ */ new Map();
-function clientKey(req) {
-  return req.ip || req.socket.remoteAddress || "unknown";
-}
-function agentRegisterRateLimit(req, res, next) {
-  const max = getAgentRegisterRateLimitMax();
-  const windowMs = getAgentRegisterRateLimitWindowMs();
-  const now = Date.now();
-  const key = clientKey(req);
-  let bucket = buckets.get(key);
-  if (!bucket || now >= bucket.resetAt) {
-    bucket = { count: 0, resetAt: now + windowMs };
-    buckets.set(key, bucket);
-  }
-  bucket.count += 1;
-  if (bucket.count > max) {
-    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1e3));
-    sendError(
-      res,
-      new HttpError(
-        429,
-        "RATE_LIMITED",
-        `Too many agent registration requests. Retry after ${retryAfterSec} seconds.`,
-        { retryAfterSec, max, windowMs },
-        { "Retry-After": String(retryAfterSec) }
-      )
-    );
-    return;
-  }
-  next();
-}
-
-// backend/src/services/agentAuth.ts
-var import_viem2 = require("viem");
-var SIGNATURE_RE = /^0x[a-fA-F0-9]{130}$/;
-function headerValue(req, name) {
-  const value = req.header(name);
-  return typeof value === "string" && value.trim() ? value.trim() : void 0;
-}
-function readTimestamp(value) {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) {
-    return Number(value);
-  }
-  return void 0;
-}
-function readAgentAuthPayload(req) {
-  const body = req.body && typeof req.body === "object" ? req.body : {};
-  const signatureRaw = body.signature ?? headerValue(req, "x-agent-signature");
-  const timestampRaw = body.timestamp ?? headerValue(req, "x-agent-timestamp");
-  if (typeof signatureRaw !== "string" || signatureRaw.trim().length === 0) {
-    throw new HttpError(401, "SIGNATURE_REQUIRED", "A wallet signature is required");
-  }
-  const signature = signatureRaw.trim();
-  if (!SIGNATURE_RE.test(signature)) {
-    throw new HttpError(401, "INVALID_SIGNATURE", "signature must be a 65-byte hex personal_sign value");
-  }
-  const timestamp = readTimestamp(timestampRaw);
-  if (timestamp === void 0) {
-    throw new HttpError(401, "SIGNATURE_REQUIRED", "A signed timestamp is required");
-  }
-  return { signature, timestamp };
-}
-function assertFreshAgentAuthTimestamp(timestamp, now = Date.now()) {
-  if (!Number.isInteger(timestamp) || timestamp <= 0) {
-    throw new HttpError(401, "INVALID_SIGNATURE", "timestamp must be a Unix millisecond integer");
-  }
-  if (timestamp - now > AGENT_AUTH_CLOCK_SKEW_MS) {
-    throw new HttpError(401, "SIGNATURE_EXPIRED", "Signed timestamp is too far in the future");
-  }
-  if (now - timestamp > AGENT_AUTH_MAX_AGE_MS) {
-    throw new HttpError(401, "SIGNATURE_EXPIRED", "Signed timestamp is older than 5 minutes");
-  }
-}
-async function verifyAgentOwnerSignature(input) {
-  assertFreshAgentAuthTimestamp(input.timestamp);
-  const message = buildAgentAuthMessage(input.action, input.agentId, input.timestamp);
-  let recovered;
-  try {
-    recovered = await (0, import_viem2.recoverMessageAddress)({
-      message,
-      signature: input.signature
-    });
-  } catch {
-    throw new HttpError(401, "INVALID_SIGNATURE", "Wallet signature could not be verified");
-  }
-  if (!addressesEqual(recovered, input.walletAddress)) {
-    throw new HttpError(
-      403,
-      "SIGNATURE_WALLET_MISMATCH",
-      "Signature was not produced by the agent's registered wallet"
-    );
-  }
-  const valid = await (0, import_viem2.verifyMessage)({
-    address: input.walletAddress,
-    message,
-    signature: input.signature
-  });
-  if (!valid) {
-    throw new HttpError(401, "INVALID_SIGNATURE", "Wallet signature could not be verified");
-  }
-}
-
-// backend/src/routes/agents.ts
-var agentsRouter = (0, import_express.Router)();
-async function requireOwnerView(req, agentId) {
-  const agent = getAgentById(agentId);
-  if (!agent) {
-    throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
-  }
-  const auth = readAgentAuthPayload(req);
-  await verifyAgentOwnerSignature({
-    action: "view",
-    agentId,
-    walletAddress: agent.walletAddress,
-    signature: auth.signature,
-    timestamp: auth.timestamp
-  });
-  return agent;
-}
-agentsRouter.get("/agents", (_req, res) => {
-  const body = { agents: listAgents() };
-  res.json(body);
-});
-agentsRouter.post(
-  "/agents",
-  agentRegisterRateLimit,
-  asyncHandler(async (req, res) => {
-    const request = await parseRegisterAgentRequest(req.body);
-    const auth = readAgentAuthPayload(req);
-    await verifyAgentOwnerSignature({
-      action: "register",
-      agentId: request.walletAddress,
-      walletAddress: request.walletAddress,
-      signature: auth.signature,
-      timestamp: auth.timestamp
-    });
-    const agent = await registerDeveloperAgent(req.body);
-    await flushPersistence();
-    const body = { agent };
-    res.status(201).json(body);
-  })
-);
-agentsRouter.get(
-  "/agents/:id",
-  asyncHandler(async (req, res) => {
-    const agent = await requireOwnerView(req, req.params.id);
-    const developer = getDeveloperAgent(agent.id);
-    res.json({
-      agent: developer ? { ...agent, endpointUrl: developer.endpointUrl } : agent
-    });
-  })
-);
-agentsRouter.get(
-  "/agents/:id/jobs",
-  asyncHandler(async (req, res) => {
-    await requireOwnerView(req, req.params.id);
-    const body = { jobs: listFundedJobsForAgent(req.params.id) };
-    res.json(body);
-  })
-);
-agentsRouter.patch(
-  "/agents/:id",
-  asyncHandler(async (req, res) => {
-    const agentId = req.params.id;
-    if (!getAgentById(agentId)) {
-      throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
-    }
-    const current = getMutableDeveloperAgent(agentId);
-    const auth = readAgentAuthPayload(req);
-    await verifyAgentOwnerSignature({
-      action: "update",
-      agentId,
-      walletAddress: current.profile.walletAddress,
-      signature: auth.signature,
-      timestamp: auth.timestamp
-    });
-    const agent = await updateDeveloperAgent(agentId, req.body);
-    await flushPersistence();
-    const body = { agent };
-    res.json(body);
-  })
-);
-agentsRouter.delete(
-  "/agents/:id",
-  asyncHandler(async (req, res) => {
-    const agentId = req.params.id;
-    if (!getAgentById(agentId)) {
-      throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
-    }
-    const current = getMutableDeveloperAgent(agentId);
-    const auth = readAgentAuthPayload(req);
-    await verifyAgentOwnerSignature({
-      action: "delete",
-      agentId,
-      walletAddress: current.profile.walletAddress,
-      signature: auth.signature,
-      timestamp: auth.timestamp
-    });
-    deleteDeveloperAgent(agentId);
-    await flushPersistence();
-    const body = { deleted: true, id: agentId };
-    res.json(body);
-  })
-);
-
-// backend/src/routes/clarify.ts
-var import_express2 = require("express");
-
-// backend/src/middleware/planRateLimit.ts
-var buckets2 = /* @__PURE__ */ new Map();
-function clientKey2(req) {
-  return req.ip || req.socket.remoteAddress || "unknown";
-}
-function hit(key, max, windowMs, now) {
-  let bucket = buckets2.get(key);
-  if (!bucket || now >= bucket.resetAt) {
-    bucket = { count: 0, resetAt: now + windowMs };
-    buckets2.set(key, bucket);
-  }
-  bucket.count += 1;
-  if (bucket.count > max) {
-    return { limited: true, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1e3)) };
-  }
-  return { limited: false, retryAfterSec: 0 };
-}
-function reject(res, retryAfterSec, max, windowMs, message) {
-  sendError(
-    res,
-    new HttpError(
-      429,
-      "RATE_LIMITED",
-      `${message} Retry after ${retryAfterSec} seconds.`,
-      { retryAfterSec, max, windowMs },
-      { "Retry-After": String(retryAfterSec) }
-    )
-  );
-}
-function clarifyRateLimit(req, res, next) {
-  const windowMs = getPlanRateLimitWindowMs();
-  const now = Date.now();
-  const perIp = hit(`clarify:${clientKey2(req)}`, getClarifyRateLimitMax(), windowMs, now);
-  if (perIp.limited) {
-    reject(res, perIp.retryAfterSec, getClarifyRateLimitMax(), windowMs, "Too many clarify requests.");
-    return;
-  }
-  const global = hit("clarify:global", getClarifyRateLimitGlobalMax(), windowMs, now);
-  if (global.limited) {
-    reject(res, global.retryAfterSec, getClarifyRateLimitGlobalMax(), windowMs, "Too many clarify requests.");
-    return;
-  }
-  const dailyWindowMs = 24 * 60 * 60 * 1e3;
-  const daily = hit("clarify:daily", getClarifyRateLimitDailyMax(), dailyWindowMs, now);
-  if (daily.limited) {
-    reject(res, daily.retryAfterSec, getClarifyRateLimitDailyMax(), dailyWindowMs, "Too many clarify requests today.");
-    return;
-  }
-  next();
-}
-function planRateLimit(req, res, next) {
-  const windowMs = getPlanRateLimitWindowMs();
-  const now = Date.now();
-  const perIp = hit(`plan:${clientKey2(req)}`, getPlanRateLimitMax(), windowMs, now);
-  if (perIp.limited) {
-    reject(res, perIp.retryAfterSec, getPlanRateLimitMax(), windowMs, "Too many plan requests.");
-    return;
-  }
-  const global = hit("plan:global", getPlanRateLimitGlobalMax(), windowMs, now);
-  if (global.limited) {
-    reject(res, global.retryAfterSec, getPlanRateLimitGlobalMax(), windowMs, "Too many plan requests.");
-    return;
-  }
-  const dailyWindowMs = 24 * 60 * 60 * 1e3;
-  const daily = hit("plan:daily", getPlanRateLimitDailyMax(), dailyWindowMs, now);
-  if (daily.limited) {
-    reject(res, daily.retryAfterSec, getPlanRateLimitDailyMax(), dailyWindowMs, "Too many plan requests today.");
-    return;
-  }
-  next();
-}
-function confirmFundedRateLimit(req, res, next) {
-  const windowMs = getPlanRateLimitWindowMs();
-  const max = getConfirmFundedRateLimitMax();
-  const result = hit(`confirm:${clientKey2(req)}`, max, windowMs, nowMs());
-  if (result.limited) {
-    reject(res, result.retryAfterSec, max, windowMs, "Too many funding checks.");
-    return;
-  }
-  next();
-}
-function nowMs() {
-  return Date.now();
-}
-
-// backend/src/services/test-ai-label.ts
-var TEST_AI_LABEL = "TEST AI";
-function labelTestAi(text) {
-  if (!isMockLlmEnabled() || text.startsWith(TEST_AI_LABEL)) return text;
-  return `${TEST_AI_LABEL}: ${text}`;
-}
-
-// backend/src/services/mock-llm.ts
-function briefOf(user) {
-  let parsed = {};
-  try {
-    parsed = JSON.parse(user);
-  } catch {
-  }
-  const text = (value) => typeof value === "string" ? value : "";
-  return {
-    description: text(parsed.description),
-    acceptanceCriteria: text(parsed.acceptanceCriteria)
-  };
-}
-var QUESTIONS = {
-  needsClarification: true,
-  reason: `${TEST_AI_LABEL}: fixed questions. No AI model read your task.`,
-  questions: [
-    {
-      id: "test-features",
-      question: `${TEST_AI_LABEL}: Which features do you want?`,
-      multiSelect: true,
-      options: [
-        { title: "Product list", description: "Shows each item with its name and price." },
-        { title: "Cart", description: "Visitors can add items and change the quantity." },
-        { title: "Checkout", description: "Visitors get an order confirmation." }
-      ]
-    },
-    {
-      id: "test-visitors",
-      question: `${TEST_AI_LABEL}: Who will use the site?`,
-      multiSelect: false,
-      options: [
-        { title: "Local customers", description: "People who live near the business." },
-        { title: "Online customers", description: "People who order from anywhere." },
-        { title: "Tourists", description: "People who visit for a short time." }
-      ]
-    }
-  ]
-};
-var PLAN = {
-  summary: `${TEST_AI_LABEL}: fixed plan. No AI model read the task.`,
-  selectedAgents: ["backend_agent", "frontend_agent", "design_agent", "testing_agent"],
-  subtasks: [
-    {
-      assignedAgent: "backend_agent",
-      description: `${TEST_AI_LABEL}: write sample items and the cart logic`
-    },
-    {
-      assignedAgent: "frontend_agent",
-      description: `${TEST_AI_LABEL}: build a sample page with items, search, cart and checkout`
-    },
-    {
-      assignedAgent: "design_agent",
-      description: `${TEST_AI_LABEL}: make a sample logo and styles`
-    },
-    {
-      assignedAgent: "testing_agent",
-      description: `${TEST_AI_LABEL}: run the normal file checks on the sample site`
-    }
-  ],
-  acceptanceCriteria: [
-    `1. ${TEST_AI_LABEL}: each item shows its name and price`,
-    `2. ${TEST_AI_LABEL}: checkout shows an order confirmation`
-  ].join("\n")
-};
-var DESIGN = {
-  brandName: `${TEST_AI_LABEL} sample site`,
-  tagline: "Made by the local test mode, not by an AI model",
-  palette: {
-    ink: "#0f172a",
-    accent: "#0f766e",
-    background: "#f8fafc",
-    card: "#ffffff",
-    muted: "#475569"
-  },
-  stylesCss: `body { margin: 0; font-family: system-ui, sans-serif; background: #f8fafc; color: #0f172a; }
-.test-ai { margin: 0; padding: 12px 16px; background: #facc15; color: #000; font-weight: 700; text-align: center; }
-header, main { max-width: 900px; margin: 0 auto; padding: 16px; }
-header { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
-.card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 16px; margin: 0 0 16px; }
-.request { white-space: pre-wrap; overflow-wrap: anywhere; color: #475569; }
-button { background: #0f766e; color: #ffffff; border: 0; border-radius: 8px; padding: 10px 14px; cursor: pointer; }
-input { padding: 10px; border: 1px solid #94a3b8; border-radius: 8px; max-width: 100%; box-sizing: border-box; }`,
-  logoSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 48" width="160" height="48" role="img" aria-label="${TEST_AI_LABEL}"><rect width="160" height="48" rx="10" fill="#facc15"/><text x="80" y="31" text-anchor="middle" font-family="sans-serif" font-size="20" font-weight="700" fill="#000000">${TEST_AI_LABEL}</text></svg>`
-};
-function backendOutput(user) {
-  const brief = briefOf(user);
-  return {
-    data: {
-      title: `${TEST_AI_LABEL} sample site`,
-      notice: `${TEST_AI_LABEL}: sample content. No AI model made this site.`,
-      // Shown on the page as the request, not as a promise that the site does it.
-      request: brief.description,
-      requestedCriteria: brief.acceptanceCriteria,
-      items: [1, 2, 3, 4].map((number) => ({
-        id: `test-item-${number}`,
-        name: `${TEST_AI_LABEL} item ${number}`,
-        priceUsd: number * 5,
-        description: "Sample item from the local test mode."
-      }))
-    },
-    storeJs: `window.SiteStore = (function () {
-  var cart = {};
-  return {
-    cart: cart,
-    add: function (id) { cart[id] = (cart[id] || 0) + 1; },
-    setQuantity: function (id, quantity) { if (quantity > 0) cart[id] = quantity; else delete cart[id]; },
-    remove: function (id) { delete cart[id]; },
-    total: function (items) { return items.reduce(function (sum, item) { return sum + item.priceUsd * (cart[item.id] || 0); }, 0); },
-    canCheckout: function () { return Object.keys(cart).length > 0; },
-    clear: function () { Object.keys(cart).forEach(function (id) { delete cart[id]; }); }
-  };
-})();`
-  };
-}
-var FRONTEND = {
-  indexHtml: `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${TEST_AI_LABEL} sample site</title>
-  <link rel="stylesheet" href="./styles.css">
-</head>
-<body>
-  <p class="test-ai">${TEST_AI_LABEL}: this is a fixed sample site from the local test mode. No AI model made it.</p>
-  <header><img src="./logo.svg" alt="${TEST_AI_LABEL} logo"><h1>Sample site</h1></header>
-  <main>
-    <section class="card"><h2>What the client asked for</h2><p class="request" id="request"></p><h3>Requested criteria</h3><p class="request" id="criteria"></p></section>
-    <p><label>Search items <input id="search" type="search"></label></p>
-    <section class="grid" id="items" aria-label="Items"></section>
-    <section class="card"><h2>Cart</h2><div id="cart"></div><p>Total: <strong id="total"></strong></p>
-      <form id="checkout"><label>Name <input id="name" required></label> <button type="submit">Checkout</button></form>
-      <p id="confirmation" role="status"></p>
-    </section>
-  </main>
-  <script src="./store.js"></script>
-  <script src="./app.js"></script>
-</body>
-</html>`,
-  appJs: `(function () {
-  var store = window.SiteStore, items = [];
-  function byId(id) { return document.getElementById(id); }
-  function make(tag, text) { var node = document.createElement(tag); node.textContent = text; return node; }
-  function showItems() {
-    var search = byId("search").value.toLowerCase();
-    byId("items").replaceChildren.apply(byId("items"), items.filter(function (item) {
-      return item.name.toLowerCase().includes(search);
-    }).map(function (item) {
-      var card = make("article", ""), button = make("button", "Add to cart");
-      card.className = "card";
-      button.type = "button";
-      button.addEventListener("click", function () { store.add(item.id); showCart(); });
-      card.append(make("h3", item.name), make("p", item.description), make("p", "$" + item.priceUsd), button);
-      return card;
-    }));
-  }
-  function showCart() {
-    var rows = items.filter(function (item) { return store.cart[item.id]; }).map(function (item) {
-      var row = make("p", item.name + " "), input = make("input", "");
-      input.type = "number"; input.min = "0"; input.value = store.cart[item.id];
-      input.setAttribute("aria-label", "Quantity of " + item.name);
-      input.addEventListener("change", function () { store.setQuantity(item.id, Math.floor(Number(input.value)) || 0); showCart(); });
-      row.append(input);
-      return row;
-    });
-    byId("cart").replaceChildren.apply(byId("cart"), rows.length ? rows : [make("p", "The cart is empty.")]);
-    byId("total").textContent = "$" + store.total(items);
-  }
-  byId("search").addEventListener("input", showItems);
-  byId("checkout").addEventListener("submit", function (event) {
-    event.preventDefault();
-    if (!store.canCheckout()) { byId("confirmation").textContent = "Add an item first."; return; }
-    byId("confirmation").textContent = "${TEST_AI_LABEL} order confirmation for " + byId("name").value + ". Total $" + store.total(items) + ". Nothing was sold.";
-    store.clear();
-    showCart();
-  });
-  fetch("./data.json").then(function (response) { return response.json(); }).then(function (data) {
-    items = data.items;
-    byId("request").textContent = data.request;
-    byId("criteria").textContent = data.requestedCriteria;
-    showItems();
-    showCart();
-  });
-})();`
-};
-function testingOutput(user) {
-  let criteria;
-  try {
-    criteria = JSON.parse(user).acceptanceCriteria;
-  } catch {
-    criteria = [];
-  }
-  return {
-    criteria: (Array.isArray(criteria) ? criteria : []).map((criterion) => ({
-      criterion,
-      ok: false,
-      detail: `${TEST_AI_LABEL}: not checked. The test mode cannot judge these files.`
-    }))
-  };
-}
-async function mockLlmResponse(system, user) {
-  if (system.startsWith("You help a client clarify a software task")) return QUESTIONS;
-  if (system.startsWith("You are the AgentTrust Orchestrator")) return PLAN;
-  if (system.startsWith("You are the AgentTrust Design Agent")) return DESIGN;
-  if (system.startsWith("You are the AgentTrust Backend Agent")) return backendOutput(user);
-  if (system.startsWith("You are the AgentTrust Frontend Agent")) return FRONTEND;
-  if (system.startsWith("You are the AgentTrust Testing Agent")) return testingOutput(user);
-  throw new HttpError(500, "TEST_AI_UNKNOWN_PROMPT", `${TEST_AI_LABEL} has no answer for this prompt`);
-}
-
-// backend/src/services/llm.ts
-var overrideClient = null;
-function extractJson(text) {
-  const trimmed = text.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    const start = candidate.indexOf("{");
-    const end = candidate.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      return JSON.parse(candidate.slice(start, end + 1));
-    }
-    throw new HttpError(502, "LLM_INVALID_JSON", "LLM response was not valid JSON");
-  }
-}
-async function callClaude(system, user) {
-  const apiKey = getClaudeApiKey();
-  if (!apiKey) {
-    throw new HttpError(503, "LLM_NOT_CONFIGURED", "CLAUDE_API_KEY is not set in backend/.env");
-  }
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01"
-    },
-    body: JSON.stringify({
-      model: getClaudeModel(),
-      max_tokens: 16e3,
-      system,
-      messages: [{ role: "user", content: user }]
-    })
-  });
-  if (!response.ok) {
-    await response.text();
-    throw new HttpError(502, "LLM_REQUEST_FAILED", "Claude API request failed", {
-      status: response.status
-    });
-  }
-  const body = await response.json();
-  const text = body.content?.find((part) => part.type === "text")?.text;
-  if (!text) {
-    throw new HttpError(502, "LLM_EMPTY_RESPONSE", "Claude API returned no text");
-  }
-  return extractJson(text);
-}
-async function callGrok(system, user) {
-  const apiKey = getGrokApiKey();
-  if (!apiKey) {
-    throw new HttpError(503, "LLM_NOT_CONFIGURED", "GROK_API_KEY is not set in backend/.env");
-  }
-  const response = await fetch("https://api.x.ai/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model: getGrokModel(),
-      temperature: 0,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user }
-      ]
-    })
-  });
-  if (!response.ok) {
-    await response.text();
-    throw new HttpError(502, "LLM_REQUEST_FAILED", "Grok API request failed", {
-      status: response.status
-    });
-  }
-  const body = await response.json();
-  const text = body.choices?.[0]?.message?.content;
-  if (!text) {
-    throw new HttpError(502, "LLM_EMPTY_RESPONSE", "Grok API returned no text");
-  }
-  return extractJson(text);
-}
-function extractGeminiText(body) {
-  if (!body || typeof body !== "object") return void 0;
-  const parts = body.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return void 0;
-  const text = parts.map((part) => typeof part?.text === "string" ? part.text : "").join("").trim();
-  return text ? text : void 0;
-}
-function parseGeminiResponse(body) {
-  const text = extractGeminiText(body);
-  if (!text) {
-    throw new HttpError(502, "LLM_EMPTY_RESPONSE", "Gemini API returned no text");
-  }
-  return extractJson(text);
-}
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-var RETRYABLE_GEMINI_STATUSES = /* @__PURE__ */ new Set([429, 500, 502, 503, 504]);
-var GEMINI_RETRY_DELAYS_MS = [4e3, 8e3, 12e3];
-async function callGemini(system, user) {
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) {
-    throw new HttpError(503, "LLM_NOT_CONFIGURED", "GEMINI_API_KEY is not set in backend/.env");
-  }
-  const model = getGeminiModel();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const payload = JSON.stringify({
-    systemInstruction: {
-      parts: [{ text: system }]
-    },
-    contents: [
-      {
-        role: "user",
-        parts: [{ text: user }]
-      }
-    ],
-    generationConfig: {
-      temperature: 0,
-      responseMimeType: "application/json"
-    }
-  });
-  let lastStatus = 0;
-  for (let attempt = 0; attempt <= GEMINI_RETRY_DELAYS_MS.length; attempt += 1) {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-goog-api-key": apiKey
-      },
-      body: payload
-    });
-    if (response.ok) {
-      return parseGeminiResponse(await response.json());
-    }
-    lastStatus = response.status;
-    const errText = await response.text().catch(() => "");
-    if (RETRYABLE_GEMINI_STATUSES.has(response.status) && attempt < GEMINI_RETRY_DELAYS_MS.length) {
-      const waitMs = GEMINI_RETRY_DELAYS_MS[attempt];
-      console.warn(`[llm] Gemini HTTP ${response.status} on ${model}; retrying in ${waitMs}ms...`);
-      await sleep(waitMs);
-      continue;
-    }
-    console.error(`[llm] Gemini HTTP ${response.status} on ${model}: ${errText.slice(0, 300)}`);
-    throw new HttpError(502, "LLM_REQUEST_FAILED", `Gemini API request failed (HTTP ${response.status})`, {
-      status: response.status
-    });
-  }
-  throw new HttpError(502, "LLM_REQUEST_FAILED", `Gemini API request failed (HTTP ${lastStatus})`, {
-    status: lastStatus
+function recordAgentFailure(taskId, fromAgent, toAgent, error) {
+  recordMessage({
+    taskId,
+    fromAgent,
+    toAgent,
+    action: "deliverable_ready",
+    status: "failed",
+    summary: errorSummary(error)
   });
 }
-var llmClient = {
-  async completeJson(system, user) {
-    if (overrideClient) return overrideClient.completeJson(system, user);
-    if (isMockLlmEnabled()) return mockLlmResponse(system, user);
-    const provider = getLlmProvider();
-    if (!provider) {
-      throw new HttpError(
-        503,
-        "LLM_NOT_CONFIGURED",
-        "Set CLAUDE_API_KEY, GROK_API_KEY, or GEMINI_API_KEY in backend/.env. The Orchestrator will not invent a plan."
-      );
-    }
-    if (provider === "claude") return callClaude(system, user);
-    if (provider === "gemini") return callGemini(system, user);
-    return callGrok(system, user);
-  }
-};
-
-// backend/src/routes/clarify.ts
-var MAX_CLARIFY_QUESTIONS = 3;
-var MAX_CLARIFY_OPTIONS = 4;
-var MIN_CLARIFY_OPTIONS = 2;
-var MAX_DESCRIPTION_CHARS = 4e3;
-var MAX_CRITERIA_CHARS = 8e3;
-var MAX_ID_CHARS = 64;
-var MAX_QUESTION_CHARS = 240;
-var MAX_OPTION_TITLE_CHARS = 80;
-var MAX_OPTION_DESCRIPTION_CHARS = 200;
-var MAX_REASON_CHARS = 240;
-var CLARIFY_SYSTEM_PROMPT = `You help a client clarify a software task before AI agents plan the work.
-Return JSON only. No markdown, no commentary.
-
-Shape:
-{
-  "needsClarification": true,
-  "reason": "short plain-English reason",
-  "questions": [
-    {
-      "id": "short-id",
-      "question": "plain-English question",
-      "multiSelect": true,
-      "options": [
-        { "title": "short option", "description": "one everyday sentence" }
-      ]
-    }
-  ]
-}
-
-Rule 1 \u2014 clear prompt means NO questions:
-If the description plus acceptance criteria already say what to build, the main features or sections, and clear testable behavior, return:
-{ "needsClarification": false, "reason": "Prompt is already clear and testable.", "questions": [] }
-Example of a clear prompt: "Build me an online shoe store with product listings, a shopping cart, and checkout" together with concrete acceptance criteria such as "The store lists shoes with prices" and "I can add a shoe to the cart and check out".
-
-Rule 2 \u2014 unclear prompt means 2 or 3 hyper-relevant questions:
-Only when important details are genuinely missing or vague, return needsClarification true and 2 to 3 questions.
-Vague examples: "Make a gym website", "Build a coffee shop app", "Create a study planner", "Make me a nice shoe store".
-
-Question rules:
-- Every question MUST be 100% specific to the exact domain and topic of the client's description. Never return generic boilerplate such as "How should it look?" or "What is not included?".
-- For a gym website, ask about things like membership tiers, class schedule or booking, and trainer profiles.
-- For a study planner, ask about things like Pomodoro, calendar, flashcards, and subjects.
-- For a shoe store, ask about things like catalog size or filters, cart, checkout, and wishlist.
-- Each question has 3 or 4 concrete options.
-- Use everyday plain English. No jargon.
-- multiSelect is true when several options can apply, false when the client should pick one.
-- Do not ask about budget, wallets, payments to agents, or dispute courts.`;
-function asRecord(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  return value;
-}
-function clip(text, max) {
-  const trimmed = text.trim().replace(/\s+/g, " ");
-  return trimmed.length > max ? trimmed.slice(0, max).trim() : trimmed;
-}
-function optionalString(value, field, maxChars) {
-  if (value === void 0 || value === null) return "";
-  if (typeof value !== "string") {
-    throw new HttpError(400, "INVALID_REQUEST", `${field} must be a string`);
-  }
-  const trimmed = value.trim();
-  if (trimmed.length > maxChars) {
-    throw new HttpError(400, "INVALID_REQUEST", `${field} is too long`);
-  }
-  return trimmed;
-}
-function parseClarifyRequest(body) {
-  const record = asRecord(body);
-  if (!record) {
-    throw new HttpError(400, "INVALID_REQUEST", "Request body must be a JSON object");
-  }
-  if (typeof record.description !== "string" || record.description.trim().length === 0) {
-    throw new HttpError(400, "INVALID_REQUEST", "description is required");
-  }
-  const description = record.description.trim();
-  if (description.length > MAX_DESCRIPTION_CHARS) {
-    throw new HttpError(400, "INVALID_REQUEST", "description is too long");
-  }
-  return {
-    description,
-    acceptanceCriteria: optionalString(
-      record.acceptanceCriteria,
-      "acceptanceCriteria",
-      MAX_CRITERIA_CHARS
-    )
-  };
-}
-function sanitizeOption(value) {
-  const record = asRecord(value);
-  if (!record) return null;
-  if (typeof record.title !== "string" || typeof record.description !== "string") return null;
-  const title = clip(record.title, MAX_OPTION_TITLE_CHARS);
-  const description = clip(record.description, MAX_OPTION_DESCRIPTION_CHARS);
-  if (!title || !description) return null;
-  return { title, description };
-}
-function sanitizeQuestion(value, index, usedIds) {
-  const record = asRecord(value);
-  if (!record) return null;
-  if (typeof record.question !== "string") return null;
-  const question = clip(record.question, MAX_QUESTION_CHARS);
-  if (!question) return null;
-  if (!Array.isArray(record.options)) return null;
-  const options = [];
-  const seenTitles = /* @__PURE__ */ new Set();
-  for (const rawOption of record.options) {
-    const option = sanitizeOption(rawOption);
-    if (!option) continue;
-    const key = option.title.toLowerCase();
-    if (seenTitles.has(key)) continue;
-    seenTitles.add(key);
-    options.push(option);
-    if (options.length >= MAX_CLARIFY_OPTIONS) break;
-  }
-  if (options.length < MIN_CLARIFY_OPTIONS) return null;
-  let id = typeof record.id === "string" && record.id.trim() ? clip(record.id, MAX_ID_CHARS).replace(/[^a-zA-Z0-9_-]/g, "-") : `q${index + 1}`;
-  if (!id) id = `q${index + 1}`;
-  if (usedIds.has(id)) id = `${id}-${index + 1}`;
-  usedIds.add(id);
-  return {
-    id,
-    question,
-    multiSelect: record.multiSelect === true,
-    options
-  };
-}
-function sanitizeClarifyResponse(raw) {
-  const record = asRecord(raw);
-  if (!record) {
-    throw new HttpError(502, "LLM_INVALID_JSON", "LLM clarify response was not a JSON object");
-  }
-  const reason = typeof record.reason === "string" && record.reason.trim() ? clip(record.reason, MAX_REASON_CHARS) : "";
-  const rawQuestions = Array.isArray(record.questions) ? record.questions : [];
-  const usedIds = /* @__PURE__ */ new Set();
-  const questions = [];
-  for (let index = 0; index < rawQuestions.length; index += 1) {
-    const question = sanitizeQuestion(rawQuestions[index], index, usedIds);
-    if (!question) continue;
-    questions.push(question);
-    if (questions.length >= MAX_CLARIFY_QUESTIONS) break;
-  }
-  const explicitlyClear = record.needsClarification === false;
-  if (explicitlyClear || questions.length === 0) {
-    if (record.needsClarification === true && questions.length === 0) {
-      throw new HttpError(
-        502,
-        "LLM_INVALID_JSON",
-        "LLM asked for clarification but returned no usable questions"
-      );
-    }
-    return {
-      needsClarification: false,
-      reason: reason || "Prompt is already clear and testable.",
-      questions: []
-    };
-  }
-  return {
-    needsClarification: true,
-    reason: reason || "A few task details are still unclear.",
-    questions
-  };
-}
-function buildClarifyUserPrompt(description, acceptanceCriteria) {
-  return [
-    "Client task description:",
-    description,
-    "",
-    "Acceptance criteria:",
-    acceptanceCriteria || "(none provided)",
-    "",
-    "Decide whether this prompt is already clear and testable. If it is, return no questions. If important details are missing, return 2 or 3 multiple-choice questions that are specific to this exact task."
-  ].join("\n");
-}
-async function clarifyTask(input) {
-  const raw = await llmClient.completeJson(
-    CLARIFY_SYSTEM_PROMPT,
-    buildClarifyUserPrompt(input.description, input.acceptanceCriteria)
-  );
-  return sanitizeClarifyResponse(raw);
-}
-var clarifyRouter = (0, import_express2.Router)();
-clarifyRouter.post(
-  "/tasks/clarify",
-  clarifyRateLimit,
-  asyncHandler(async (req, res) => {
-    const request = parseClarifyRequest(req.body);
-    const result = await clarifyTask(request);
-    res.json(result);
-  })
-);
-
-// backend/src/routes/health.ts
-var import_express3 = require("express");
-var healthRouter = (0, import_express3.Router)();
-healthRouter.get("/health", (_req, res) => {
-  const body = {
-    ok: true,
-    service: "agenttrust-backend",
-    network: "arbitrum-sepolia",
-    chainId: 421614
-  };
-  res.json(body);
-});
-
-// backend/src/routes/preview.ts
-var import_fs8 = __toESM(require("fs"));
-var import_path8 = __toESM(require("path"));
-var import_express4 = require("express");
-
-// backend/src/agents/deliverable-files.ts
-var import_fs7 = __toESM(require("fs"));
-var import_path7 = __toESM(require("path"));
-var WEBSITE_AGENT_IDS = ["frontend_agent", "design_agent", "backend_agent"];
-var INTERNAL_TASK_FILES = /* @__PURE__ */ new Set(["messages.json", "test-report.json"]);
-var TEXT_EXTENSIONS = /* @__PURE__ */ new Set([
-  ".md",
-  ".txt",
-  ".json",
-  ".html",
-  ".css",
-  ".js",
-  ".svg",
-  ".csv",
-  ".xml",
-  ".yml",
-  ".yaml"
-]);
-function taskIncludesWebsiteAgents(selectedAgents) {
-  return selectedAgents.some((id) => WEBSITE_AGENT_IDS.includes(id));
-}
-function escapeHtml(value) {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-}
-function walkFiles(root, relativeDir = "") {
-  const dir = relativeDir ? import_path7.default.join(root, relativeDir) : root;
-  if (!import_fs7.default.existsSync(dir) || !import_fs7.default.statSync(dir).isDirectory()) return [];
-  const found = [];
-  for (const entry of import_fs7.default.readdirSync(dir, { withFileTypes: true })) {
-    const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) {
-      found.push(...walkFiles(root, relative));
-      continue;
-    }
-    if (entry.isFile()) found.push(relative.replace(/\\/g, "/"));
-  }
-  return found;
-}
-function listTaskFiles(taskId) {
-  return walkFiles(taskOutputDir(taskId)).sort();
-}
-function listDeliverableFiles(taskId) {
-  return listTaskFiles(taskId).filter((relative) => !INTERNAL_TASK_FILES.has(relative));
-}
-function readTaskFileIfPresent(taskId, relativePath) {
-  const filePath = resolveSafeTaskPath(taskId, relativePath);
-  if (!import_fs7.default.existsSync(filePath) || !import_fs7.default.statSync(filePath).isFile()) return null;
-  return import_fs7.default.readFileSync(filePath, "utf8");
-}
-function fileIsNonEmptyText(taskId, relativePath) {
-  const contents = readTaskFileIfPresent(taskId, relativePath);
-  return contents !== null && contents.trim().length > 0;
-}
-function isPreviewableTextFile(relativePath) {
-  return TEXT_EXTENSIONS.has(import_path7.default.extname(relativePath).toLowerCase());
-}
-function prettyContents(relativePath, contents) {
-  if (import_path7.default.extname(relativePath).toLowerCase() !== ".json") return contents;
-  try {
-    return JSON.stringify(JSON.parse(contents), null, 2);
-  } catch {
-    return contents;
-  }
-}
-function renderDeliverablePreviewHtml(task) {
-  const files = listDeliverableFiles(task.id);
-  if (files.length === 0) return null;
-  const sections = files.map((relative) => {
-    const href = `./${relative.split("/").map(encodeURIComponent).join("/")}`;
-    const contents = readTaskFileIfPresent(task.id, relative);
-    const body = contents === null ? `<p class="missing">This file could not be read.</p>` : isPreviewableTextFile(relative) ? `<pre>${escapeHtml(prettyContents(relative, contents))}</pre>` : `<p class="binary">Binary or unsupported file. <a href="${escapeHtml(href)}">Download ${escapeHtml(relative)}</a></p>`;
-    return `<section class="file" id="${escapeHtml(relative)}">
-  <h2><a href="${escapeHtml(href)}">${escapeHtml(relative)}</a></h2>
-  ${body}
-</section>`;
-  }).join("\n");
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Delivered files for ${escapeHtml(task.id)}</title>
-  <style>
-    :root { color-scheme: light; }
-    body { margin: 0; font-family: Georgia, "Times New Roman", serif; background: #f8fafc; color: #0f172a; }
-    header { padding: 20px 24px; background: #0f172a; color: #f8fafc; }
-    header p { margin: 8px 0 0; color: #cbd5e1; }
-    main { max-width: 960px; margin: 0 auto; padding: 24px; }
-    nav { margin: 0 0 24px; }
-    nav a { color: #0f766e; }
-    .file { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 18px; margin: 0 0 16px; }
-    h1, h2 { margin: 0 0 12px; }
-    h2 { font-size: 1.05rem; }
-    h2 a { color: inherit; text-decoration: none; }
-    pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9rem; line-height: 1.45; }
-    .missing, .binary { margin: 0; color: #475569; }
-  </style>
-</head>
-<body>
-  <header>
-    <h1>Delivered files</h1>
-    <p>${escapeHtml(task.description)}</p>
-  </header>
-  <main>
-    <nav>
-      ${files.map((relative) => `<a href="#${escapeHtml(relative)}">${escapeHtml(relative)}</a>`).join(" \xB7 ")}
-    </nav>
-    ${sections}
-  </main>
-</body>
-</html>
-`;
-}
-
-// backend/src/taskAccess.ts
-var import_crypto2 = require("crypto");
-var tokenHashes = /* @__PURE__ */ new Map();
-function hashToken(token) {
-  return (0, import_crypto2.createHash)("sha256").update(token).digest("hex");
-}
-function hashesEqual(left, right) {
-  const a = Buffer.from(left, "hex");
-  const b = Buffer.from(right, "hex");
-  return a.length === b.length && (0, import_crypto2.timingSafeEqual)(a, b);
-}
-function issueTaskAccessToken(taskId) {
-  const token = (0, import_crypto2.randomBytes)(32).toString("hex");
-  tokenHashes.set(taskId, hashToken(token));
-  persistTaskAccessSnapshot(Object.fromEntries(tokenHashes.entries()));
-  return token;
-}
-function replaceTaskAccessHashes(next) {
-  tokenHashes.clear();
-  for (const [taskId, hash] of Object.entries(next)) {
-    tokenHashes.set(taskId, hash);
-  }
-}
-function readTaskAccessToken(req) {
-  const header = req.header("x-task-access-token")?.trim();
-  if (header) return header;
-  const auth = req.header("authorization")?.trim() || "";
-  if (auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
-  return "";
-}
-function taskAccessTokenMatches(taskId, token) {
-  const expected = tokenHashes.get(taskId);
-  if (!token || !expected) return false;
-  return hashesEqual(hashToken(token), expected);
-}
-function requireTaskAccess(req, taskId) {
-  const token = readTaskAccessToken(req);
-  if (!taskAccessTokenMatches(taskId, token)) {
-    throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
-  }
-}
-function requirePreviewAccess(taskId, token) {
-  if (!/^[a-f0-9]{64}$/.test(token) || !taskAccessTokenMatches(taskId, token)) {
-    throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
-  }
-}
-
-// backend/src/routes/preview.ts
-var previewRouter = (0, import_express4.Router)();
-function isRootPreviewRequest(relativePath) {
-  return !relativePath || relativePath === "/" || relativePath === "index.html";
-}
-function fileExists(filePath) {
-  return import_fs8.default.existsSync(filePath) && import_fs8.default.statSync(filePath).isFile();
-}
-var PREVIEW_CSP = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads";
-function setPreviewHeaders(res, contentType) {
-  res.setHeader("Content-Type", contentType);
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Cache-Control", "no-store");
-  res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Content-Security-Policy", PREVIEW_CSP);
-}
-async function servePreview(taskIdParam, token, relativePath, res) {
-  try {
-    const taskId = requireTaskId(taskIdParam);
-    requirePreviewAccess(taskId, token);
-    const task = taskStore.get(taskId);
-    if (!task) {
-      throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
-    }
-    const requested = relativePath && relativePath !== "/" ? relativePath : "index.html";
-    const requestedName = requested.replace(/\\/g, "/").split("/").filter(Boolean).pop() || "";
-    if (INTERNAL_TASK_FILES.has(requestedName) || INTERNAL_TASK_FILES.has(requested.replace(/\\/g, "/"))) {
-      throw new HttpError(404, "PREVIEW_NOT_FOUND", "Preview file not found");
-    }
-    let filePath = resolveSafeTaskPath(taskId, requested);
-    if (import_fs8.default.existsSync(filePath) && import_fs8.default.statSync(filePath).isDirectory()) {
-      filePath = import_path8.default.join(filePath, "index.html");
-    }
-    if (!fileExists(filePath)) {
-      const restored = await restoreDeliverableFile(taskId, requested);
-      if (restored) filePath = restored;
-    }
-    if (!fileExists(filePath) && isRootPreviewRequest(relativePath || requested)) {
-      await restoreTaskDeliverableFiles(taskId);
-      if (!fileExists(filePath)) {
-        const html = renderDeliverablePreviewHtml(task);
-        if (html) {
-          setPreviewHeaders(res, "text/html; charset=utf-8");
-          res.send(html);
-          return;
-        }
-      }
-    }
-    if (!fileExists(filePath)) {
-      throw new HttpError(404, "PREVIEW_NOT_FOUND", "Preview file not found");
-    }
-    const root = import_path8.default.resolve(taskOutputDir(taskId));
-    if (!import_path8.default.resolve(filePath).startsWith(root + import_path8.default.sep) && import_path8.default.resolve(filePath) !== root) {
-      throw new HttpError(400, "PATH_TRAVERSAL", "Path traversal is not allowed");
-    }
-    setPreviewHeaders(res, contentTypeFor(filePath));
-    import_fs8.default.createReadStream(filePath).pipe(res);
-  } catch (error) {
-    sendError(res, error);
-  }
-}
-previewRouter.get("/preview/:taskId/:token", (req, res) => {
-  void servePreview(req.params.taskId, req.params.token, "index.html", res);
-});
-previewRouter.get("/preview/:taskId/:token/", (req, res) => {
-  void servePreview(req.params.taskId, req.params.token, "index.html", res);
-});
-previewRouter.get("/preview/:taskId/:token/*", (req, res) => {
-  const wildcard = req.params[0] || "";
-  void servePreview(req.params.taskId, req.params.token, wildcard, res);
-});
-previewRouter.get("/preview/:taskId", (_req, res) => {
-  sendError(res, new HttpError(404, "TASK_NOT_FOUND", "Task not found"));
-});
-previewRouter.get("/preview/:taskId/", (_req, res) => {
-  sendError(res, new HttpError(404, "TASK_NOT_FOUND", "Task not found"));
-});
-previewRouter.get("/preview/:taskId/*", (_req, res) => {
-  sendError(res, new HttpError(404, "TASK_NOT_FOUND", "Task not found"));
-});
-
-// backend/src/routes/tasks.ts
-var import_express5 = require("express");
 
 // backend/src/services/chain.ts
-var import_fs9 = __toESM(require("fs"));
-var import_viem3 = require("viem");
+var import_fs7 = __toESM(require("fs"));
+var import_viem2 = require("viem");
 var import_accounts = require("viem/accounts");
 var import_chains = require("viem/chains");
 
@@ -3927,16 +2781,16 @@ function parseEscrowArtifact(parsed) {
   };
 }
 function loadEscrowArtifact() {
-  if (import_fs9.default.existsSync(SHARED_ABI_PATH)) {
-    const parsed = JSON.parse(import_fs9.default.readFileSync(SHARED_ABI_PATH, "utf8"));
+  if (import_fs7.default.existsSync(SHARED_ABI_PATH)) {
+    const parsed = JSON.parse(import_fs7.default.readFileSync(SHARED_ABI_PATH, "utf8"));
     return parseEscrowArtifact(parsed);
   }
   return parseEscrowArtifact(AgentTrustEscrow_default);
 }
 function publicClient() {
-  return (0, import_viem3.createPublicClient)({
+  return (0, import_viem2.createPublicClient)({
     chain: import_chains.arbitrumSepolia,
-    transport: (0, import_viem3.http)(getRpcUrl())
+    transport: (0, import_viem2.http)(getRpcUrl())
   });
 }
 function bufferedMaxFeePerGas(baseFeePerGas, estimatedMaxFeePerGas) {
@@ -4043,7 +2897,7 @@ function findEscrowEvent(receipt, abi, eventName, escrowAddress) {
       continue;
     }
     try {
-      const decoded = (0, import_viem3.decodeEventLog)({
+      const decoded = (0, import_viem2.decodeEventLog)({
         abi,
         data: log.data,
         topics: log.topics
@@ -4113,6 +2967,32 @@ function assertRulingReceipt(input) {
       "On-chain task is not Released or Refunded. A simulated ruling is not enough."
     );
   }
+}
+async function sendAsAgent(escrowAddress, functionName, args) {
+  const key = getAgentPrivateKey();
+  if (!key) return null;
+  const account = (0, import_accounts.privateKeyToAccount)(key);
+  if (!addressesEqual(account.address, CHAIN_CONFIG.demoWallets.agent)) {
+    throw new HttpError(
+      500,
+      "AGENT_KEY_MISMATCH",
+      "AGENT_PRIVATE_KEY does not match the Agent Demo wallet"
+    );
+  }
+  const wallet = (0, import_viem2.createWalletClient)({
+    account,
+    chain: import_chains.arbitrumSepolia,
+    transport: (0, import_viem2.http)(getRpcUrl())
+  });
+  const fees = await submitWorkFees(publicClient());
+  return wallet.writeContract({
+    address: escrowAddress,
+    abi: loadEscrowArtifact().abi,
+    functionName,
+    args,
+    maxFeePerGas: fees.maxFeePerGas,
+    maxPriorityFeePerGas: fees.maxPriorityFeePerGas
+  });
 }
 var liveVerifier = {
   async verifyCreateTask(input) {
@@ -4262,36 +3142,50 @@ var liveVerifier = {
   },
   async submitWorkIfConfigured(input) {
     if (overrideVerifier) return overrideVerifier.submitWorkIfConfigured(input);
-    const key = getAgentPrivateKey();
-    if (!key) return null;
-    const artifact = loadEscrowArtifact();
-    const account = (0, import_accounts.privateKeyToAccount)(key);
-    if (!addressesEqual(account.address, CHAIN_CONFIG.demoWallets.agent)) {
-      throw new HttpError(
-        500,
-        "AGENT_KEY_MISMATCH",
-        "AGENT_PRIVATE_KEY does not match the Agent Demo wallet"
-      );
-    }
-    const wallet = (0, import_viem3.createWalletClient)({
-      account,
-      chain: import_chains.arbitrumSepolia,
-      transport: (0, import_viem3.http)(getRpcUrl())
-    });
-    const fees = await submitWorkFees(publicClient());
-    const hash = await wallet.writeContract({
-      address: input.escrowAddress,
-      abi: artifact.abi,
-      functionName: "submitWork",
-      args: [BigInt(input.onChainTaskId), input.deliverableUri],
-      maxFeePerGas: fees.maxFeePerGas,
-      maxPriorityFeePerGas: fees.maxPriorityFeePerGas
-    });
+    const hash = await sendAsAgent(input.escrowAddress, "submitWork", [
+      BigInt(input.onChainTaskId),
+      input.deliverableUri
+    ]);
+    if (!hash) return null;
     const receipt = await publicClient().waitForTransactionReceipt({ hash });
     if (receipt.status !== "success") {
       throw new HttpError(502, "SUBMIT_WORK_FAILED", "submitWork transaction failed");
     }
     return hash;
+  },
+  async supportsRefund(escrowAddress) {
+    const { abi } = loadEscrowArtifact();
+    if (!abi.some((item) => item.type === "function" && item.name === "refundFailedTask")) {
+      return false;
+    }
+    const code = await publicClient().getCode({ address: escrowAddress });
+    return !!code?.includes((0, import_viem2.toFunctionSelector)("refundFailedTask(uint256)").slice(2));
+  },
+  sendRefundIfConfigured(input) {
+    return sendAsAgent(input.escrowAddress, "refundFailedTask", [BigInt(input.onChainTaskId)]);
+  },
+  async waitForRefund(txHash) {
+    try {
+      const receipt = await publicClient().waitForTransactionReceipt({ hash: txHash, timeout: 3e4 });
+      return receipt.status;
+    } catch {
+      return "pending";
+    }
+  },
+  async refundTxState(txHash) {
+    const client = publicClient();
+    try {
+      return (await client.getTransactionReceipt({ hash: txHash })).status;
+    } catch (error) {
+      if (!(error instanceof import_viem2.TransactionReceiptNotFoundError)) throw error;
+    }
+    try {
+      await client.getTransaction({ hash: txHash });
+      return "pending";
+    } catch (error) {
+      if (!(error instanceof import_viem2.TransactionNotFoundError)) throw error;
+      return "missing";
+    }
   }
 };
 var chainVerifier = {
@@ -4315,8 +3209,1347 @@ var chainVerifier = {
   },
   submitWorkIfConfigured(input) {
     return (overrideVerifier || liveVerifier).submitWorkIfConfigured(input);
+  },
+  supportsRefund(escrowAddress) {
+    return (overrideVerifier || liveVerifier).supportsRefund(escrowAddress);
+  },
+  sendRefundIfConfigured(input) {
+    return (overrideVerifier || liveVerifier).sendRefundIfConfigured(input);
+  },
+  waitForRefund(txHash) {
+    return (overrideVerifier || liveVerifier).waitForRefund(txHash);
+  },
+  refundTxState(txHash) {
+    return (overrideVerifier || liveVerifier).refundTxState(txHash);
   }
 };
+
+// backend/src/services/delivery.ts
+var DELIVERY_MINUTES = [10, 30, 60];
+var DEFAULT_DELIVERY_MINUTES = 30;
+var DeliveryClosedError = class extends Error {
+  constructor() {
+    super("The delivery deadline has passed, or this task was already closed.");
+    this.name = "DeliveryClosedError";
+  }
+};
+function parseDeliveryMinutes(value) {
+  if (value === void 0 || value === null) return DEFAULT_DELIVERY_MINUTES;
+  const minutes = DELIVERY_MINUTES.find((item) => item === value);
+  if (!minutes) {
+    throw new HttpError(400, "INVALID_DEADLINE", "deliveryMinutes must be 10, 30, or 60");
+  }
+  return minutes;
+}
+async function startDeadline(task) {
+  if (!task.deliveryMinutes || !task.escrowAddress) return void 0;
+  const canRefund = await chainVerifier.supportsRefund(task.escrowAddress).catch(() => false);
+  if (!canRefund) return void 0;
+  return new Date(Date.now() + task.deliveryMinutes * 6e4).toISOString();
+}
+function isPastDeadline(task) {
+  return !!task.deliveryDeadline && Date.now() >= Date.parse(task.deliveryDeadline);
+}
+function isGivenUp(task) {
+  return task.status === "failed" /* Failed */ || task.status === "refunded" /* Refunded */;
+}
+function assertDeliveryOpen(taskId) {
+  const task = taskStore.get(taskId);
+  if (task?.deliveryDeadline && (isGivenUp(task) || isPastDeadline(task))) {
+    throw new DeliveryClosedError();
+  }
+}
+var locks = /* @__PURE__ */ new Map();
+function withTaskLock(taskId, work) {
+  const next = (locks.get(taskId) ?? Promise.resolve()).then(work, work);
+  locks.set(taskId, next);
+  const release = () => {
+    if (locks.get(taskId) === next) locks.delete(taskId);
+  };
+  next.then(release, release);
+  return next;
+}
+function submitWorkInTime(taskId, input) {
+  return withTaskLock(taskId, async () => {
+    assertDeliveryOpen(taskId);
+    return chainVerifier.submitWorkIfConfigured(input);
+  });
+}
+function report(taskId, action, status, summary, evidence) {
+  const last = taskStore.getMessages(taskId).at(-1);
+  if (last?.action === action && last.evidence?.[0] === evidence[0]) return;
+  recordMessage({
+    taskId,
+    fromAgent: "orchestrator",
+    toAgent: "client",
+    action,
+    status,
+    summary,
+    evidence
+  });
+}
+function markTaskRefunded(task) {
+  if (task.status === "refunded" /* Refunded */) return task;
+  return taskStore.set({ ...task, status: "refunded" /* Refunded */ });
+}
+async function settle(taskId) {
+  const task = taskStore.get(taskId);
+  if (!task?.deliveryDeadline || !task.escrowAddress || !task.onChainTaskId) return;
+  const isOpen = task.status === "funded" /* Funded */ || task.status === "running" /* Running */;
+  if (!(isOpen && isPastDeadline(task)) && task.status !== "failed" /* Failed */) return;
+  const escrow = { escrowAddress: task.escrowAddress, onChainTaskId: task.onChainTaskId };
+  const readStatus = async () => (await chainVerifier.readTask(escrow.escrowAddress, escrow.onChainTaskId)).status;
+  const followEscrow = (status) => {
+    const current = taskStore.get(taskId);
+    if (status === 5 /* Refunded */) markTaskRefunded(current);
+    else if (status !== 1 /* Funded */) {
+      taskStore.set({ ...current, status: "submitted" /* Submitted */, refundTxHash: void 0 });
+    }
+    return status !== 1 /* Funded */;
+  };
+  if (followEscrow(await readStatus())) return;
+  if (isOpen) {
+    taskStore.set({ ...taskStore.get(taskId), status: "failed" /* Failed */ });
+    reputationStore.adjust(task.selectedAgents, -5);
+    report(
+      taskId,
+      "deadline_passed",
+      "failed",
+      `The work was not submitted within ${task.deliveryMinutes} minutes, so it will not be submitted any more.`,
+      [task.deliveryDeadline]
+    );
+  }
+  let txHash = taskStore.get(taskId).refundTxHash;
+  if (txHash) {
+    const state2 = await chainVerifier.refundTxState(txHash);
+    if (state2 === "pending") return;
+    if (state2 === "success") {
+      followEscrow(await readStatus());
+      return;
+    }
+  }
+  const sent = await chainVerifier.sendRefundIfConfigured(escrow);
+  if (!sent) throw new Error("AGENT_PRIVATE_KEY is missing, so refundFailedTask was not sent.");
+  txHash = sent;
+  taskStore.set({ ...taskStore.get(taskId), refundTxHash: txHash });
+  await flushPersistence();
+  const state = await chainVerifier.waitForRefund(txHash);
+  if (state === "pending") return;
+  if (state !== "success") throw new Error(`The refund transaction ${txHash} failed on-chain.`);
+  if (followEscrow(await readStatus()) && taskStore.get(taskId).status === "refunded" /* Refunded */) {
+    report(
+      taskId,
+      "refund_failed_task",
+      "completed",
+      "The work was not delivered, so the agent returned the USDC to the client on-chain.",
+      [txHash]
+    );
+  }
+}
+async function settleDelivery(taskId) {
+  await withTaskLock(taskId, async () => {
+    try {
+      await settle(taskId);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message.split("\n")[0] : String(error);
+      console.error(`Refund for ${taskId} is not finished:`, reason);
+      if (taskStore.get(taskId)?.status === "failed" /* Failed */) {
+        report(
+          taskId,
+          "refund_pending",
+          "pending",
+          "The refund to the client has not succeeded yet. The backend tries again when the task is loaded.",
+          [reason]
+        );
+      }
+    }
+  });
+  return taskStore.get(taskId);
+}
+function scheduleDeadline(task) {
+  if (!task.deliveryDeadline) return;
+  const delay = Math.max(0, Date.parse(task.deliveryDeadline) - Date.now()) + 1e3;
+  const timer = setTimeout(() => {
+    void settleDelivery(task.id).then(flushPersistence);
+  }, delay);
+  timer.unref();
+}
+
+// backend/src/agents/jobs.ts
+var UNFUNDED_STATUSES = /* @__PURE__ */ new Set([
+  "draft" /* Draft */,
+  "planned" /* Planned */,
+  "awaiting_funding" /* AwaitingFunding */
+]);
+function agentPriceInTask(agentId, subtasks) {
+  const assigned = subtasks.filter((subtask) => subtask.assignedAgent === agentId);
+  if (assigned.length === 0) return void 0;
+  return assigned.reduce((sum, subtask) => sum + BigInt(subtask.priceUsdc), 0n).toString();
+}
+async function settleJobsForAgent(agentId) {
+  const jobs = taskStore.list().filter((task) => task.deliveryDeadline && task.selectedAgents.includes(agentId));
+  for (const task of jobs) await settleDelivery(task.id);
+  await flushPersistence();
+}
+function listFundedJobsForAgent(agentId) {
+  const agent = getAgentById(agentId);
+  if (!agent) {
+    throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
+  }
+  const jobs = [];
+  for (const task of taskStore.list()) {
+    if (!task.onChainTaskId) continue;
+    if (UNFUNDED_STATUSES.has(task.status)) continue;
+    const assignedPrice = agentPriceInTask(agentId, task.subtasks);
+    const selected = task.selectedAgents.includes(agentId);
+    if (assignedPrice === void 0 && !selected) continue;
+    jobs.push({
+      taskId: task.id,
+      onChainTaskId: task.onChainTaskId,
+      priceUsdc: assignedPrice ?? agent.priceUsdc,
+      status: task.status,
+      createdAt: task.createdAt
+    });
+  }
+  jobs.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  return jobs;
+}
+
+// backend/src/middleware/agentRegisterRateLimit.ts
+var buckets = /* @__PURE__ */ new Map();
+function clientKey(req) {
+  return req.ip || req.socket.remoteAddress || "unknown";
+}
+function agentRegisterRateLimit(req, res, next) {
+  const max = getAgentRegisterRateLimitMax();
+  const windowMs = getAgentRegisterRateLimitWindowMs();
+  const now = Date.now();
+  const key = clientKey(req);
+  let bucket = buckets.get(key);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = { count: 0, resetAt: now + windowMs };
+    buckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  if (bucket.count > max) {
+    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1e3));
+    sendError(
+      res,
+      new HttpError(
+        429,
+        "RATE_LIMITED",
+        `Too many agent registration requests. Retry after ${retryAfterSec} seconds.`,
+        { retryAfterSec, max, windowMs },
+        { "Retry-After": String(retryAfterSec) }
+      )
+    );
+    return;
+  }
+  next();
+}
+
+// backend/src/services/agentAuth.ts
+var import_viem3 = require("viem");
+var SIGNATURE_RE = /^0x[a-fA-F0-9]{130}$/;
+function headerValue(req, name) {
+  const value = req.header(name);
+  return typeof value === "string" && value.trim() ? value.trim() : void 0;
+}
+function readTimestamp(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return void 0;
+}
+function readAgentAuthPayload(req) {
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const signatureRaw = body.signature ?? headerValue(req, "x-agent-signature");
+  const timestampRaw = body.timestamp ?? headerValue(req, "x-agent-timestamp");
+  if (typeof signatureRaw !== "string" || signatureRaw.trim().length === 0) {
+    throw new HttpError(401, "SIGNATURE_REQUIRED", "A wallet signature is required");
+  }
+  const signature = signatureRaw.trim();
+  if (!SIGNATURE_RE.test(signature)) {
+    throw new HttpError(401, "INVALID_SIGNATURE", "signature must be a 65-byte hex personal_sign value");
+  }
+  const timestamp = readTimestamp(timestampRaw);
+  if (timestamp === void 0) {
+    throw new HttpError(401, "SIGNATURE_REQUIRED", "A signed timestamp is required");
+  }
+  return { signature, timestamp };
+}
+function assertFreshAgentAuthTimestamp(timestamp, now = Date.now()) {
+  if (!Number.isInteger(timestamp) || timestamp <= 0) {
+    throw new HttpError(401, "INVALID_SIGNATURE", "timestamp must be a Unix millisecond integer");
+  }
+  if (timestamp - now > AGENT_AUTH_CLOCK_SKEW_MS) {
+    throw new HttpError(401, "SIGNATURE_EXPIRED", "Signed timestamp is too far in the future");
+  }
+  if (now - timestamp > AGENT_AUTH_MAX_AGE_MS) {
+    throw new HttpError(401, "SIGNATURE_EXPIRED", "Signed timestamp is older than 5 minutes");
+  }
+}
+async function verifyAgentOwnerSignature(input) {
+  assertFreshAgentAuthTimestamp(input.timestamp);
+  const message = buildAgentAuthMessage(input.action, input.agentId, input.timestamp);
+  let recovered;
+  try {
+    recovered = await (0, import_viem3.recoverMessageAddress)({
+      message,
+      signature: input.signature
+    });
+  } catch {
+    throw new HttpError(401, "INVALID_SIGNATURE", "Wallet signature could not be verified");
+  }
+  if (!addressesEqual(recovered, input.walletAddress)) {
+    throw new HttpError(
+      403,
+      "SIGNATURE_WALLET_MISMATCH",
+      "Signature was not produced by the agent's registered wallet"
+    );
+  }
+  const valid = await (0, import_viem3.verifyMessage)({
+    address: input.walletAddress,
+    message,
+    signature: input.signature
+  });
+  if (!valid) {
+    throw new HttpError(401, "INVALID_SIGNATURE", "Wallet signature could not be verified");
+  }
+}
+
+// backend/src/routes/agents.ts
+var agentsRouter = (0, import_express.Router)();
+async function requireOwnerView(req, agentId) {
+  const agent = getAgentById(agentId);
+  if (!agent) {
+    throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
+  }
+  const auth = readAgentAuthPayload(req);
+  await verifyAgentOwnerSignature({
+    action: "view",
+    agentId,
+    walletAddress: agent.walletAddress,
+    signature: auth.signature,
+    timestamp: auth.timestamp
+  });
+  return agent;
+}
+agentsRouter.get("/agents", (_req, res) => {
+  const body = { agents: listAgents() };
+  res.json(body);
+});
+agentsRouter.post(
+  "/agents",
+  agentRegisterRateLimit,
+  asyncHandler(async (req, res) => {
+    const request = await parseRegisterAgentRequest(req.body);
+    const auth = readAgentAuthPayload(req);
+    await verifyAgentOwnerSignature({
+      action: "register",
+      agentId: request.walletAddress,
+      walletAddress: request.walletAddress,
+      signature: auth.signature,
+      timestamp: auth.timestamp
+    });
+    const agent = await registerDeveloperAgent(req.body);
+    await flushPersistence();
+    const body = { agent };
+    res.status(201).json(body);
+  })
+);
+agentsRouter.get(
+  "/agents/:id",
+  asyncHandler(async (req, res) => {
+    const agent = await requireOwnerView(req, req.params.id);
+    const developer = getDeveloperAgent(agent.id);
+    res.json({
+      agent: developer ? { ...agent, endpointUrl: developer.endpointUrl } : agent
+    });
+  })
+);
+agentsRouter.get(
+  "/agents/:id/jobs",
+  asyncHandler(async (req, res) => {
+    await requireOwnerView(req, req.params.id);
+    await settleJobsForAgent(req.params.id);
+    const body = { jobs: listFundedJobsForAgent(req.params.id) };
+    res.json(body);
+  })
+);
+agentsRouter.patch(
+  "/agents/:id",
+  asyncHandler(async (req, res) => {
+    const agentId = req.params.id;
+    if (!getAgentById(agentId)) {
+      throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
+    }
+    const current = getMutableDeveloperAgent(agentId);
+    const auth = readAgentAuthPayload(req);
+    await verifyAgentOwnerSignature({
+      action: "update",
+      agentId,
+      walletAddress: current.profile.walletAddress,
+      signature: auth.signature,
+      timestamp: auth.timestamp
+    });
+    const agent = await updateDeveloperAgent(agentId, req.body);
+    await flushPersistence();
+    const body = { agent };
+    res.json(body);
+  })
+);
+agentsRouter.delete(
+  "/agents/:id",
+  asyncHandler(async (req, res) => {
+    const agentId = req.params.id;
+    if (!getAgentById(agentId)) {
+      throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
+    }
+    const current = getMutableDeveloperAgent(agentId);
+    const auth = readAgentAuthPayload(req);
+    await verifyAgentOwnerSignature({
+      action: "delete",
+      agentId,
+      walletAddress: current.profile.walletAddress,
+      signature: auth.signature,
+      timestamp: auth.timestamp
+    });
+    deleteDeveloperAgent(agentId);
+    await flushPersistence();
+    const body = { deleted: true, id: agentId };
+    res.json(body);
+  })
+);
+
+// backend/src/routes/clarify.ts
+var import_express2 = require("express");
+
+// backend/src/middleware/planRateLimit.ts
+var buckets2 = /* @__PURE__ */ new Map();
+function clientKey2(req) {
+  return req.ip || req.socket.remoteAddress || "unknown";
+}
+function hit(key, max, windowMs, now) {
+  let bucket = buckets2.get(key);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = { count: 0, resetAt: now + windowMs };
+    buckets2.set(key, bucket);
+  }
+  bucket.count += 1;
+  if (bucket.count > max) {
+    return { limited: true, retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1e3)) };
+  }
+  return { limited: false, retryAfterSec: 0 };
+}
+function reject(res, retryAfterSec, max, windowMs, message) {
+  sendError(
+    res,
+    new HttpError(
+      429,
+      "RATE_LIMITED",
+      `${message} Retry after ${retryAfterSec} seconds.`,
+      { retryAfterSec, max, windowMs },
+      { "Retry-After": String(retryAfterSec) }
+    )
+  );
+}
+function clarifyRateLimit(req, res, next) {
+  const windowMs = getPlanRateLimitWindowMs();
+  const now = Date.now();
+  const perIp = hit(`clarify:${clientKey2(req)}`, getClarifyRateLimitMax(), windowMs, now);
+  if (perIp.limited) {
+    reject(res, perIp.retryAfterSec, getClarifyRateLimitMax(), windowMs, "Too many clarify requests.");
+    return;
+  }
+  const global = hit("clarify:global", getClarifyRateLimitGlobalMax(), windowMs, now);
+  if (global.limited) {
+    reject(res, global.retryAfterSec, getClarifyRateLimitGlobalMax(), windowMs, "Too many clarify requests.");
+    return;
+  }
+  const dailyWindowMs = 24 * 60 * 60 * 1e3;
+  const daily = hit("clarify:daily", getClarifyRateLimitDailyMax(), dailyWindowMs, now);
+  if (daily.limited) {
+    reject(res, daily.retryAfterSec, getClarifyRateLimitDailyMax(), dailyWindowMs, "Too many clarify requests today.");
+    return;
+  }
+  next();
+}
+function planRateLimit(req, res, next) {
+  const windowMs = getPlanRateLimitWindowMs();
+  const now = Date.now();
+  const perIp = hit(`plan:${clientKey2(req)}`, getPlanRateLimitMax(), windowMs, now);
+  if (perIp.limited) {
+    reject(res, perIp.retryAfterSec, getPlanRateLimitMax(), windowMs, "Too many plan requests.");
+    return;
+  }
+  const global = hit("plan:global", getPlanRateLimitGlobalMax(), windowMs, now);
+  if (global.limited) {
+    reject(res, global.retryAfterSec, getPlanRateLimitGlobalMax(), windowMs, "Too many plan requests.");
+    return;
+  }
+  const dailyWindowMs = 24 * 60 * 60 * 1e3;
+  const daily = hit("plan:daily", getPlanRateLimitDailyMax(), dailyWindowMs, now);
+  if (daily.limited) {
+    reject(res, daily.retryAfterSec, getPlanRateLimitDailyMax(), dailyWindowMs, "Too many plan requests today.");
+    return;
+  }
+  next();
+}
+function confirmFundedRateLimit(req, res, next) {
+  const windowMs = getPlanRateLimitWindowMs();
+  const max = getConfirmFundedRateLimitMax();
+  const result = hit(`confirm:${clientKey2(req)}`, max, windowMs, nowMs());
+  if (result.limited) {
+    reject(res, result.retryAfterSec, max, windowMs, "Too many funding checks.");
+    return;
+  }
+  next();
+}
+function nowMs() {
+  return Date.now();
+}
+
+// backend/src/services/mock-llm.ts
+function briefOf(user) {
+  let parsed = {};
+  try {
+    parsed = JSON.parse(user);
+  } catch {
+  }
+  const text = (value) => typeof value === "string" ? value : "";
+  return {
+    description: text(parsed.description),
+    acceptanceCriteria: text(parsed.acceptanceCriteria)
+  };
+}
+var QUESTIONS = {
+  needsClarification: true,
+  reason: `${TEST_AI_LABEL}: fixed questions. No AI model read your task.`,
+  questions: [
+    {
+      id: "test-features",
+      question: `${TEST_AI_LABEL}: Which features do you want?`,
+      multiSelect: true,
+      options: [
+        { title: "Product list", description: "Shows each item with its name and price." },
+        { title: "Cart", description: "Visitors can add items and change the quantity." },
+        { title: "Checkout", description: "Visitors get an order confirmation." }
+      ]
+    },
+    {
+      id: "test-visitors",
+      question: `${TEST_AI_LABEL}: Who will use the site?`,
+      multiSelect: false,
+      options: [
+        { title: "Local customers", description: "People who live near the business." },
+        { title: "Online customers", description: "People who order from anywhere." },
+        { title: "Tourists", description: "People who visit for a short time." }
+      ]
+    }
+  ]
+};
+var PLAN = {
+  summary: `${TEST_AI_LABEL}: fixed plan. No AI model read the task.`,
+  selectedAgents: ["backend_agent", "frontend_agent", "design_agent", "testing_agent"],
+  subtasks: [
+    {
+      assignedAgent: "backend_agent",
+      description: `${TEST_AI_LABEL}: write sample items and the cart logic`
+    },
+    {
+      assignedAgent: "frontend_agent",
+      description: `${TEST_AI_LABEL}: build a sample page with items, search, cart and checkout`
+    },
+    {
+      assignedAgent: "design_agent",
+      description: `${TEST_AI_LABEL}: make a sample logo and styles`
+    },
+    {
+      assignedAgent: "testing_agent",
+      description: `${TEST_AI_LABEL}: run the normal file checks on the sample site`
+    }
+  ],
+  acceptanceCriteria: [
+    `1. ${TEST_AI_LABEL}: each item shows its name and price`,
+    `2. ${TEST_AI_LABEL}: checkout shows an order confirmation`
+  ].join("\n")
+};
+var DESIGN = {
+  brandName: `${TEST_AI_LABEL} sample site`,
+  tagline: "Made by the local test mode, not by an AI model",
+  palette: {
+    ink: "#0f172a",
+    accent: "#0f766e",
+    background: "#f8fafc",
+    card: "#ffffff",
+    muted: "#475569"
+  },
+  stylesCss: `body { margin: 0; font-family: system-ui, sans-serif; background: #f8fafc; color: #0f172a; }
+.test-ai { margin: 0; padding: 12px 16px; background: #facc15; color: #000; font-weight: 700; text-align: center; }
+header, main { max-width: 900px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+.card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 16px; margin: 0 0 16px; }
+.request { white-space: pre-wrap; overflow-wrap: anywhere; color: #475569; }
+button { background: #0f766e; color: #ffffff; border: 0; border-radius: 8px; padding: 10px 14px; cursor: pointer; }
+input { padding: 10px; border: 1px solid #94a3b8; border-radius: 8px; max-width: 100%; box-sizing: border-box; }`,
+  logoSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 48" width="160" height="48" role="img" aria-label="${TEST_AI_LABEL}"><rect width="160" height="48" rx="10" fill="#facc15"/><text x="80" y="31" text-anchor="middle" font-family="sans-serif" font-size="20" font-weight="700" fill="#000000">${TEST_AI_LABEL}</text></svg>`
+};
+function backendOutput(user) {
+  const brief = briefOf(user);
+  return {
+    data: {
+      title: `${TEST_AI_LABEL} sample site`,
+      notice: `${TEST_AI_LABEL}: sample content. No AI model made this site.`,
+      // Shown on the page as the request, not as a promise that the site does it.
+      request: brief.description,
+      requestedCriteria: brief.acceptanceCriteria,
+      items: [1, 2, 3, 4].map((number) => ({
+        id: `test-item-${number}`,
+        name: `${TEST_AI_LABEL} item ${number}`,
+        priceUsd: number * 5,
+        description: "Sample item from the local test mode."
+      }))
+    },
+    storeJs: `window.SiteStore = (function () {
+  var cart = {};
+  return {
+    cart: cart,
+    add: function (id) { cart[id] = (cart[id] || 0) + 1; },
+    setQuantity: function (id, quantity) { if (quantity > 0) cart[id] = quantity; else delete cart[id]; },
+    remove: function (id) { delete cart[id]; },
+    total: function (items) { return items.reduce(function (sum, item) { return sum + item.priceUsd * (cart[item.id] || 0); }, 0); },
+    canCheckout: function () { return Object.keys(cart).length > 0; },
+    clear: function () { Object.keys(cart).forEach(function (id) { delete cart[id]; }); }
+  };
+})();`
+  };
+}
+var FRONTEND = {
+  indexHtml: `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${TEST_AI_LABEL} sample site</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <p class="test-ai">${TEST_AI_LABEL}: this is a fixed sample site from the local test mode. No AI model made it.</p>
+  <header><img src="./logo.svg" alt="${TEST_AI_LABEL} logo"><h1>Sample site</h1></header>
+  <main>
+    <section class="card"><h2>What the client asked for</h2><p class="request" id="request"></p><h3>Requested criteria</h3><p class="request" id="criteria"></p></section>
+    <p><label>Search items <input id="search" type="search"></label></p>
+    <section class="grid" id="items" aria-label="Items"></section>
+    <section class="card"><h2>Cart</h2><div id="cart"></div><p>Total: <strong id="total"></strong></p>
+      <form id="checkout"><label>Name <input id="name" required></label> <button type="submit">Checkout</button></form>
+      <p id="confirmation" role="status"></p>
+    </section>
+  </main>
+  <script src="./store.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>`,
+  appJs: `(function () {
+  var store = window.SiteStore, items = [];
+  function byId(id) { return document.getElementById(id); }
+  function make(tag, text) { var node = document.createElement(tag); node.textContent = text; return node; }
+  function showItems() {
+    var search = byId("search").value.toLowerCase();
+    byId("items").replaceChildren.apply(byId("items"), items.filter(function (item) {
+      return item.name.toLowerCase().includes(search);
+    }).map(function (item) {
+      var card = make("article", ""), button = make("button", "Add to cart");
+      card.className = "card";
+      button.type = "button";
+      button.addEventListener("click", function () { store.add(item.id); showCart(); });
+      card.append(make("h3", item.name), make("p", item.description), make("p", "$" + item.priceUsd), button);
+      return card;
+    }));
+  }
+  function showCart() {
+    var rows = items.filter(function (item) { return store.cart[item.id]; }).map(function (item) {
+      var row = make("p", item.name + " "), input = make("input", "");
+      input.type = "number"; input.min = "0"; input.value = store.cart[item.id];
+      input.setAttribute("aria-label", "Quantity of " + item.name);
+      input.addEventListener("change", function () { store.setQuantity(item.id, Math.floor(Number(input.value)) || 0); showCart(); });
+      row.append(input);
+      return row;
+    });
+    byId("cart").replaceChildren.apply(byId("cart"), rows.length ? rows : [make("p", "The cart is empty.")]);
+    byId("total").textContent = "$" + store.total(items);
+  }
+  byId("search").addEventListener("input", showItems);
+  byId("checkout").addEventListener("submit", function (event) {
+    event.preventDefault();
+    if (!store.canCheckout()) { byId("confirmation").textContent = "Add an item first."; return; }
+    byId("confirmation").textContent = "${TEST_AI_LABEL} order confirmation for " + byId("name").value + ". Total $" + store.total(items) + ". Nothing was sold.";
+    store.clear();
+    showCart();
+  });
+  fetch("./data.json").then(function (response) { return response.json(); }).then(function (data) {
+    items = data.items;
+    byId("request").textContent = data.request;
+    byId("criteria").textContent = data.requestedCriteria;
+    showItems();
+    showCart();
+  });
+})();`
+};
+function testingOutput(user) {
+  let criteria;
+  try {
+    criteria = JSON.parse(user).acceptanceCriteria;
+  } catch {
+    criteria = [];
+  }
+  return {
+    criteria: (Array.isArray(criteria) ? criteria : []).map((criterion) => ({
+      criterion,
+      ok: false,
+      detail: `${TEST_AI_LABEL}: not checked. The test mode cannot judge these files.`
+    }))
+  };
+}
+async function mockLlmResponse(system, user) {
+  if (system.startsWith("You help a client clarify a software task")) return QUESTIONS;
+  if (system.startsWith("You are the AgentTrust Orchestrator")) return PLAN;
+  if (system.startsWith("You are the AgentTrust Design Agent")) return DESIGN;
+  if (system.startsWith("You are the AgentTrust Backend Agent")) return backendOutput(user);
+  if (system.startsWith("You are the AgentTrust Frontend Agent")) return FRONTEND;
+  if (system.startsWith("You are the AgentTrust Testing Agent")) return testingOutput(user);
+  throw new HttpError(500, "TEST_AI_UNKNOWN_PROMPT", `${TEST_AI_LABEL} has no answer for this prompt`);
+}
+
+// backend/src/services/llm.ts
+var overrideClient = null;
+function extractJson(text) {
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      return JSON.parse(candidate.slice(start, end + 1));
+    }
+    throw new HttpError(502, "LLM_INVALID_JSON", "LLM response was not valid JSON");
+  }
+}
+async function callClaude(system, user) {
+  const apiKey = getClaudeApiKey();
+  if (!apiKey) {
+    throw new HttpError(503, "LLM_NOT_CONFIGURED", "CLAUDE_API_KEY is not set in backend/.env");
+  }
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01"
+    },
+    body: JSON.stringify({
+      model: getClaudeModel(),
+      max_tokens: 16e3,
+      system,
+      messages: [{ role: "user", content: user }]
+    })
+  });
+  if (!response.ok) {
+    await response.text();
+    throw new HttpError(502, "LLM_REQUEST_FAILED", "Claude API request failed", {
+      status: response.status
+    });
+  }
+  const body = await response.json();
+  const text = body.content?.find((part) => part.type === "text")?.text;
+  if (!text) {
+    throw new HttpError(502, "LLM_EMPTY_RESPONSE", "Claude API returned no text");
+  }
+  return extractJson(text);
+}
+async function callGrok(system, user) {
+  const apiKey = getGrokApiKey();
+  if (!apiKey) {
+    throw new HttpError(503, "LLM_NOT_CONFIGURED", "GROK_API_KEY is not set in backend/.env");
+  }
+  const response = await fetch("https://api.x.ai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model: getGrokModel(),
+      temperature: 0,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user }
+      ]
+    })
+  });
+  if (!response.ok) {
+    await response.text();
+    throw new HttpError(502, "LLM_REQUEST_FAILED", "Grok API request failed", {
+      status: response.status
+    });
+  }
+  const body = await response.json();
+  const text = body.choices?.[0]?.message?.content;
+  if (!text) {
+    throw new HttpError(502, "LLM_EMPTY_RESPONSE", "Grok API returned no text");
+  }
+  return extractJson(text);
+}
+function extractGeminiText(body) {
+  if (!body || typeof body !== "object") return void 0;
+  const parts = body.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return void 0;
+  const text = parts.map((part) => typeof part?.text === "string" ? part.text : "").join("").trim();
+  return text ? text : void 0;
+}
+function parseGeminiResponse(body) {
+  const text = extractGeminiText(body);
+  if (!text) {
+    throw new HttpError(502, "LLM_EMPTY_RESPONSE", "Gemini API returned no text");
+  }
+  return extractJson(text);
+}
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+var RETRYABLE_GEMINI_STATUSES = /* @__PURE__ */ new Set([429, 500, 502, 503, 504]);
+var GEMINI_RETRY_DELAYS_MS = [4e3, 8e3, 12e3];
+async function callGemini(system, user) {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new HttpError(503, "LLM_NOT_CONFIGURED", "GEMINI_API_KEY is not set in backend/.env");
+  }
+  const model = getGeminiModel();
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const payload = JSON.stringify({
+    systemInstruction: {
+      parts: [{ text: system }]
+    },
+    contents: [
+      {
+        role: "user",
+        parts: [{ text: user }]
+      }
+    ],
+    generationConfig: {
+      temperature: 0,
+      responseMimeType: "application/json"
+    }
+  });
+  let lastStatus = 0;
+  for (let attempt = 0; attempt <= GEMINI_RETRY_DELAYS_MS.length; attempt += 1) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-goog-api-key": apiKey
+      },
+      body: payload
+    });
+    if (response.ok) {
+      return parseGeminiResponse(await response.json());
+    }
+    lastStatus = response.status;
+    const errText = await response.text().catch(() => "");
+    if (RETRYABLE_GEMINI_STATUSES.has(response.status) && attempt < GEMINI_RETRY_DELAYS_MS.length) {
+      const waitMs = GEMINI_RETRY_DELAYS_MS[attempt];
+      console.warn(`[llm] Gemini HTTP ${response.status} on ${model}; retrying in ${waitMs}ms...`);
+      await sleep(waitMs);
+      continue;
+    }
+    console.error(`[llm] Gemini HTTP ${response.status} on ${model}: ${errText.slice(0, 300)}`);
+    throw new HttpError(502, "LLM_REQUEST_FAILED", `Gemini API request failed (HTTP ${response.status})`, {
+      status: response.status
+    });
+  }
+  throw new HttpError(502, "LLM_REQUEST_FAILED", `Gemini API request failed (HTTP ${lastStatus})`, {
+    status: lastStatus
+  });
+}
+var llmClient = {
+  async completeJson(system, user) {
+    if (overrideClient) return overrideClient.completeJson(system, user);
+    if (isMockLlmEnabled()) return mockLlmResponse(system, user);
+    const provider = getLlmProvider();
+    if (!provider) {
+      throw new HttpError(
+        503,
+        "LLM_NOT_CONFIGURED",
+        "Set CLAUDE_API_KEY, GROK_API_KEY, or GEMINI_API_KEY in backend/.env. The Orchestrator will not invent a plan."
+      );
+    }
+    if (provider === "claude") return callClaude(system, user);
+    if (provider === "gemini") return callGemini(system, user);
+    return callGrok(system, user);
+  }
+};
+
+// backend/src/routes/clarify.ts
+var MAX_CLARIFY_QUESTIONS = 3;
+var MAX_CLARIFY_OPTIONS = 4;
+var MIN_CLARIFY_OPTIONS = 2;
+var MAX_DESCRIPTION_CHARS = 4e3;
+var MAX_CRITERIA_CHARS = 8e3;
+var MAX_ID_CHARS = 64;
+var MAX_QUESTION_CHARS = 240;
+var MAX_OPTION_TITLE_CHARS = 80;
+var MAX_OPTION_DESCRIPTION_CHARS = 200;
+var MAX_REASON_CHARS = 240;
+var CLARIFY_SYSTEM_PROMPT = `You help a client clarify a software task before AI agents plan the work.
+Return JSON only. No markdown, no commentary.
+
+Shape:
+{
+  "needsClarification": true,
+  "reason": "short plain-English reason",
+  "questions": [
+    {
+      "id": "short-id",
+      "question": "plain-English question",
+      "multiSelect": true,
+      "options": [
+        { "title": "short option", "description": "one everyday sentence" }
+      ]
+    }
+  ]
+}
+
+Rule 1 \u2014 clear prompt means NO questions:
+If the description plus acceptance criteria already say what to build, the main features or sections, and clear testable behavior, return:
+{ "needsClarification": false, "reason": "Prompt is already clear and testable.", "questions": [] }
+Example of a clear prompt: "Build me an online shoe store with product listings, a shopping cart, and checkout" together with concrete acceptance criteria such as "The store lists shoes with prices" and "I can add a shoe to the cart and check out".
+
+Rule 2 \u2014 unclear prompt means 2 or 3 hyper-relevant questions:
+Only when important details are genuinely missing or vague, return needsClarification true and 2 to 3 questions.
+Vague examples: "Make a gym website", "Build a coffee shop app", "Create a study planner", "Make me a nice shoe store".
+
+Question rules:
+- Every question MUST be 100% specific to the exact domain and topic of the client's description. Never return generic boilerplate such as "How should it look?" or "What is not included?".
+- For a gym website, ask about things like membership tiers, class schedule or booking, and trainer profiles.
+- For a study planner, ask about things like Pomodoro, calendar, flashcards, and subjects.
+- For a shoe store, ask about things like catalog size or filters, cart, checkout, and wishlist.
+- Each question has 3 or 4 concrete options.
+- Use everyday plain English. No jargon.
+- multiSelect is true when several options can apply, false when the client should pick one.
+- Do not ask about budget, wallets, payments to agents, or dispute courts.`;
+function asRecord(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value;
+}
+function clip(text, max) {
+  const trimmed = text.trim().replace(/\s+/g, " ");
+  return trimmed.length > max ? trimmed.slice(0, max).trim() : trimmed;
+}
+function optionalString(value, field, maxChars) {
+  if (value === void 0 || value === null) return "";
+  if (typeof value !== "string") {
+    throw new HttpError(400, "INVALID_REQUEST", `${field} must be a string`);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > maxChars) {
+    throw new HttpError(400, "INVALID_REQUEST", `${field} is too long`);
+  }
+  return trimmed;
+}
+function parseClarifyRequest(body) {
+  const record = asRecord(body);
+  if (!record) {
+    throw new HttpError(400, "INVALID_REQUEST", "Request body must be a JSON object");
+  }
+  if (typeof record.description !== "string" || record.description.trim().length === 0) {
+    throw new HttpError(400, "INVALID_REQUEST", "description is required");
+  }
+  const description = record.description.trim();
+  if (description.length > MAX_DESCRIPTION_CHARS) {
+    throw new HttpError(400, "INVALID_REQUEST", "description is too long");
+  }
+  return {
+    description,
+    acceptanceCriteria: optionalString(
+      record.acceptanceCriteria,
+      "acceptanceCriteria",
+      MAX_CRITERIA_CHARS
+    )
+  };
+}
+function sanitizeOption(value) {
+  const record = asRecord(value);
+  if (!record) return null;
+  if (typeof record.title !== "string" || typeof record.description !== "string") return null;
+  const title = clip(record.title, MAX_OPTION_TITLE_CHARS);
+  const description = clip(record.description, MAX_OPTION_DESCRIPTION_CHARS);
+  if (!title || !description) return null;
+  return { title, description };
+}
+function sanitizeQuestion(value, index, usedIds) {
+  const record = asRecord(value);
+  if (!record) return null;
+  if (typeof record.question !== "string") return null;
+  const question = clip(record.question, MAX_QUESTION_CHARS);
+  if (!question) return null;
+  if (!Array.isArray(record.options)) return null;
+  const options = [];
+  const seenTitles = /* @__PURE__ */ new Set();
+  for (const rawOption of record.options) {
+    const option = sanitizeOption(rawOption);
+    if (!option) continue;
+    const key = option.title.toLowerCase();
+    if (seenTitles.has(key)) continue;
+    seenTitles.add(key);
+    options.push(option);
+    if (options.length >= MAX_CLARIFY_OPTIONS) break;
+  }
+  if (options.length < MIN_CLARIFY_OPTIONS) return null;
+  let id = typeof record.id === "string" && record.id.trim() ? clip(record.id, MAX_ID_CHARS).replace(/[^a-zA-Z0-9_-]/g, "-") : `q${index + 1}`;
+  if (!id) id = `q${index + 1}`;
+  if (usedIds.has(id)) id = `${id}-${index + 1}`;
+  usedIds.add(id);
+  return {
+    id,
+    question,
+    multiSelect: record.multiSelect === true,
+    options
+  };
+}
+function sanitizeClarifyResponse(raw) {
+  const record = asRecord(raw);
+  if (!record) {
+    throw new HttpError(502, "LLM_INVALID_JSON", "LLM clarify response was not a JSON object");
+  }
+  const reason = typeof record.reason === "string" && record.reason.trim() ? clip(record.reason, MAX_REASON_CHARS) : "";
+  const rawQuestions = Array.isArray(record.questions) ? record.questions : [];
+  const usedIds = /* @__PURE__ */ new Set();
+  const questions = [];
+  for (let index = 0; index < rawQuestions.length; index += 1) {
+    const question = sanitizeQuestion(rawQuestions[index], index, usedIds);
+    if (!question) continue;
+    questions.push(question);
+    if (questions.length >= MAX_CLARIFY_QUESTIONS) break;
+  }
+  const explicitlyClear = record.needsClarification === false;
+  if (explicitlyClear || questions.length === 0) {
+    if (record.needsClarification === true && questions.length === 0) {
+      throw new HttpError(
+        502,
+        "LLM_INVALID_JSON",
+        "LLM asked for clarification but returned no usable questions"
+      );
+    }
+    return {
+      needsClarification: false,
+      reason: reason || "Prompt is already clear and testable.",
+      questions: []
+    };
+  }
+  return {
+    needsClarification: true,
+    reason: reason || "A few task details are still unclear.",
+    questions
+  };
+}
+function buildClarifyUserPrompt(description, acceptanceCriteria) {
+  return [
+    "Client task description:",
+    description,
+    "",
+    "Acceptance criteria:",
+    acceptanceCriteria || "(none provided)",
+    "",
+    "Decide whether this prompt is already clear and testable. If it is, return no questions. If important details are missing, return 2 or 3 multiple-choice questions that are specific to this exact task."
+  ].join("\n");
+}
+async function clarifyTask(input) {
+  const raw = await llmClient.completeJson(
+    CLARIFY_SYSTEM_PROMPT,
+    buildClarifyUserPrompt(input.description, input.acceptanceCriteria)
+  );
+  return sanitizeClarifyResponse(raw);
+}
+var clarifyRouter = (0, import_express2.Router)();
+clarifyRouter.post(
+  "/tasks/clarify",
+  clarifyRateLimit,
+  asyncHandler(async (req, res) => {
+    const request = parseClarifyRequest(req.body);
+    const result = await clarifyTask(request);
+    res.json(result);
+  })
+);
+
+// backend/src/routes/health.ts
+var import_express3 = require("express");
+var healthRouter = (0, import_express3.Router)();
+healthRouter.get("/health", (_req, res) => {
+  const body = {
+    ok: true,
+    service: "agenttrust-backend",
+    network: "arbitrum-sepolia",
+    chainId: 421614
+  };
+  res.json(body);
+});
+
+// backend/src/routes/preview.ts
+var import_fs9 = __toESM(require("fs"));
+var import_path8 = __toESM(require("path"));
+var import_express4 = require("express");
+
+// backend/src/agents/deliverable-files.ts
+var import_fs8 = __toESM(require("fs"));
+var import_path7 = __toESM(require("path"));
+var WEBSITE_AGENT_IDS = ["frontend_agent", "design_agent", "backend_agent"];
+var INTERNAL_TASK_FILES = /* @__PURE__ */ new Set(["messages.json", "test-report.json"]);
+var TEXT_EXTENSIONS = /* @__PURE__ */ new Set([
+  ".md",
+  ".txt",
+  ".json",
+  ".html",
+  ".css",
+  ".js",
+  ".svg",
+  ".csv",
+  ".xml",
+  ".yml",
+  ".yaml"
+]);
+function taskIncludesWebsiteAgents(selectedAgents) {
+  return selectedAgents.some((id) => WEBSITE_AGENT_IDS.includes(id));
+}
+function escapeHtml(value) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function walkFiles(root, relativeDir = "") {
+  const dir = relativeDir ? import_path7.default.join(root, relativeDir) : root;
+  if (!import_fs8.default.existsSync(dir) || !import_fs8.default.statSync(dir).isDirectory()) return [];
+  const found = [];
+  for (const entry of import_fs8.default.readdirSync(dir, { withFileTypes: true })) {
+    const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      found.push(...walkFiles(root, relative));
+      continue;
+    }
+    if (entry.isFile()) found.push(relative.replace(/\\/g, "/"));
+  }
+  return found;
+}
+function listTaskFiles(taskId) {
+  return walkFiles(taskOutputDir(taskId)).sort();
+}
+function listDeliverableFiles(taskId) {
+  return listTaskFiles(taskId).filter((relative) => !INTERNAL_TASK_FILES.has(relative));
+}
+function readTaskFileIfPresent(taskId, relativePath) {
+  const filePath = resolveSafeTaskPath(taskId, relativePath);
+  if (!import_fs8.default.existsSync(filePath) || !import_fs8.default.statSync(filePath).isFile()) return null;
+  return import_fs8.default.readFileSync(filePath, "utf8");
+}
+function fileIsNonEmptyText(taskId, relativePath) {
+  const contents = readTaskFileIfPresent(taskId, relativePath);
+  return contents !== null && contents.trim().length > 0;
+}
+function isPreviewableTextFile(relativePath) {
+  return TEXT_EXTENSIONS.has(import_path7.default.extname(relativePath).toLowerCase());
+}
+function prettyContents(relativePath, contents) {
+  if (import_path7.default.extname(relativePath).toLowerCase() !== ".json") return contents;
+  try {
+    return JSON.stringify(JSON.parse(contents), null, 2);
+  } catch {
+    return contents;
+  }
+}
+function renderDeliverablePreviewHtml(task) {
+  const files = listDeliverableFiles(task.id);
+  if (files.length === 0) return null;
+  const sections = files.map((relative) => {
+    const href = `./${relative.split("/").map(encodeURIComponent).join("/")}`;
+    const contents = readTaskFileIfPresent(task.id, relative);
+    const body = contents === null ? `<p class="missing">This file could not be read.</p>` : isPreviewableTextFile(relative) ? `<pre>${escapeHtml(prettyContents(relative, contents))}</pre>` : `<p class="binary">Binary or unsupported file. <a href="${escapeHtml(href)}">Download ${escapeHtml(relative)}</a></p>`;
+    return `<section class="file" id="${escapeHtml(relative)}">
+  <h2><a href="${escapeHtml(href)}">${escapeHtml(relative)}</a></h2>
+  ${body}
+</section>`;
+  }).join("\n");
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delivered files for ${escapeHtml(task.id)}</title>
+  <style>
+    :root { color-scheme: light; }
+    body { margin: 0; font-family: Georgia, "Times New Roman", serif; background: #f8fafc; color: #0f172a; }
+    header { padding: 20px 24px; background: #0f172a; color: #f8fafc; }
+    header p { margin: 8px 0 0; color: #cbd5e1; }
+    main { max-width: 960px; margin: 0 auto; padding: 24px; }
+    nav { margin: 0 0 24px; }
+    nav a { color: #0f766e; }
+    .file { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 18px; margin: 0 0 16px; }
+    h1, h2 { margin: 0 0 12px; }
+    h2 { font-size: 1.05rem; }
+    h2 a { color: inherit; text-decoration: none; }
+    pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9rem; line-height: 1.45; }
+    .missing, .binary { margin: 0; color: #475569; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Delivered files</h1>
+    <p>${escapeHtml(task.description)}</p>
+  </header>
+  <main>
+    <nav>
+      ${files.map((relative) => `<a href="#${escapeHtml(relative)}">${escapeHtml(relative)}</a>`).join(" \xB7 ")}
+    </nav>
+    ${sections}
+  </main>
+</body>
+</html>
+`;
+}
+
+// backend/src/taskAccess.ts
+var import_crypto2 = require("crypto");
+var tokenHashes = /* @__PURE__ */ new Map();
+function hashToken(token) {
+  return (0, import_crypto2.createHash)("sha256").update(token).digest("hex");
+}
+function hashesEqual(left, right) {
+  const a = Buffer.from(left, "hex");
+  const b = Buffer.from(right, "hex");
+  return a.length === b.length && (0, import_crypto2.timingSafeEqual)(a, b);
+}
+function issueTaskAccessToken(taskId) {
+  const token = (0, import_crypto2.randomBytes)(32).toString("hex");
+  tokenHashes.set(taskId, hashToken(token));
+  persistTaskAccessSnapshot(Object.fromEntries(tokenHashes.entries()));
+  return token;
+}
+function replaceTaskAccessHashes(next) {
+  tokenHashes.clear();
+  for (const [taskId, hash] of Object.entries(next)) {
+    tokenHashes.set(taskId, hash);
+  }
+}
+function readTaskAccessToken(req) {
+  const header = req.header("x-task-access-token")?.trim();
+  if (header) return header;
+  const auth = req.header("authorization")?.trim() || "";
+  if (auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  return "";
+}
+function taskAccessTokenMatches(taskId, token) {
+  const expected = tokenHashes.get(taskId);
+  if (!token || !expected) return false;
+  return hashesEqual(hashToken(token), expected);
+}
+function requireTaskAccess(req, taskId) {
+  const token = readTaskAccessToken(req);
+  if (!taskAccessTokenMatches(taskId, token)) {
+    throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
+  }
+}
+function requirePreviewAccess(taskId, token) {
+  if (!/^[a-f0-9]{64}$/.test(token) || !taskAccessTokenMatches(taskId, token)) {
+    throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
+  }
+}
+
+// backend/src/routes/preview.ts
+var previewRouter = (0, import_express4.Router)();
+function isRootPreviewRequest(relativePath) {
+  return !relativePath || relativePath === "/" || relativePath === "index.html";
+}
+function fileExists(filePath) {
+  return import_fs9.default.existsSync(filePath) && import_fs9.default.statSync(filePath).isFile();
+}
+var PREVIEW_CSP = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads";
+function setPreviewHeaders(res, contentType) {
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Content-Security-Policy", PREVIEW_CSP);
+}
+async function servePreview(taskIdParam, token, relativePath, res) {
+  try {
+    const taskId = requireTaskId(taskIdParam);
+    requirePreviewAccess(taskId, token);
+    const task = taskStore.get(taskId);
+    if (!task) {
+      throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
+    }
+    const requested = relativePath && relativePath !== "/" ? relativePath : "index.html";
+    const requestedName = requested.replace(/\\/g, "/").split("/").filter(Boolean).pop() || "";
+    if (INTERNAL_TASK_FILES.has(requestedName) || INTERNAL_TASK_FILES.has(requested.replace(/\\/g, "/"))) {
+      throw new HttpError(404, "PREVIEW_NOT_FOUND", "Preview file not found");
+    }
+    let filePath = resolveSafeTaskPath(taskId, requested);
+    if (import_fs9.default.existsSync(filePath) && import_fs9.default.statSync(filePath).isDirectory()) {
+      filePath = import_path8.default.join(filePath, "index.html");
+    }
+    if (!fileExists(filePath)) {
+      const restored = await restoreDeliverableFile(taskId, requested);
+      if (restored) filePath = restored;
+    }
+    if (!fileExists(filePath) && isRootPreviewRequest(relativePath || requested)) {
+      await restoreTaskDeliverableFiles(taskId);
+      if (!fileExists(filePath)) {
+        const html = renderDeliverablePreviewHtml(task);
+        if (html) {
+          setPreviewHeaders(res, "text/html; charset=utf-8");
+          res.send(html);
+          return;
+        }
+      }
+    }
+    if (!fileExists(filePath)) {
+      throw new HttpError(404, "PREVIEW_NOT_FOUND", "Preview file not found");
+    }
+    const root = import_path8.default.resolve(taskOutputDir(taskId));
+    if (!import_path8.default.resolve(filePath).startsWith(root + import_path8.default.sep) && import_path8.default.resolve(filePath) !== root) {
+      throw new HttpError(400, "PATH_TRAVERSAL", "Path traversal is not allowed");
+    }
+    setPreviewHeaders(res, contentTypeFor(filePath));
+    import_fs9.default.createReadStream(filePath).pipe(res);
+  } catch (error) {
+    sendError(res, error);
+  }
+}
+previewRouter.get("/preview/:taskId/:token", (req, res) => {
+  void servePreview(req.params.taskId, req.params.token, "index.html", res);
+});
+previewRouter.get("/preview/:taskId/:token/", (req, res) => {
+  void servePreview(req.params.taskId, req.params.token, "index.html", res);
+});
+previewRouter.get("/preview/:taskId/:token/*", (req, res) => {
+  const wildcard = req.params[0] || "";
+  void servePreview(req.params.taskId, req.params.token, wildcard, res);
+});
+previewRouter.get("/preview/:taskId", (_req, res) => {
+  sendError(res, new HttpError(404, "TASK_NOT_FOUND", "Task not found"));
+});
+previewRouter.get("/preview/:taskId/", (_req, res) => {
+  sendError(res, new HttpError(404, "TASK_NOT_FOUND", "Task not found"));
+});
+previewRouter.get("/preview/:taskId/*", (_req, res) => {
+  sendError(res, new HttpError(404, "TASK_NOT_FOUND", "Task not found"));
+});
+
+// backend/src/routes/tasks.ts
+var import_express5 = require("express");
 
 // backend/src/agents/llm-retry.ts
 var RETRYABLE_LLM_CODES = /* @__PURE__ */ new Set(["LLM_INVALID_OUTPUT", "LLM_INVALID_JSON", "LLM_EMPTY_RESPONSE"]);
@@ -4345,30 +4578,6 @@ async function completeValidatedJson(system, user, validate) {
     if (!isRetryableLlmError(error)) throw error;
     return attempt(llmRetryPrompt(user, error));
   }
-}
-
-// backend/src/agents/messages.ts
-function recordMessage(input) {
-  const message = input.summary ? { ...input, summary: labelTestAi(input.summary) } : input;
-  taskStore.appendMessage(message.taskId, message);
-  const log = taskStore.getMessages(message.taskId);
-  writeTaskFile(message.taskId, "messages.json", JSON.stringify(log, null, 2));
-  return message;
-}
-function errorSummary(error) {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  const text = String(error).trim();
-  return text || "Agent failed with an empty error message";
-}
-function recordAgentFailure(taskId, fromAgent, toAgent, error) {
-  recordMessage({
-    taskId,
-    fromAgent,
-    toAgent,
-    action: "deliverable_ready",
-    status: "failed",
-    summary: errorSummary(error)
-  });
 }
 
 // backend/src/agents/site-validate.ts
@@ -5054,7 +5263,8 @@ function parsePlanRequest(body) {
     clientWallet: requireAddress(input.clientWallet, "clientWallet"),
     description: requireBoundedString(input.description, "description", 2e3),
     budgetUsdc: requireUsdcAmount(input.budgetUsdc, "budgetUsdc"),
-    acceptanceCriteria: requireBoundedString(input.acceptanceCriteria, "acceptanceCriteria", 4e3)
+    acceptanceCriteria: requireBoundedString(input.acceptanceCriteria, "acceptanceCriteria", 4e3),
+    deliveryMinutes: parseDeliveryMinutes(input.deliveryMinutes)
   };
 }
 function normalizePlan(raw, request) {
@@ -5175,6 +5385,7 @@ async function planTask(request) {
     deliverables: [],
     acceptanceCriteria: normalized.acceptanceCriteria,
     acceptanceCriteriaHash: hashAcceptanceCriteria(normalized.acceptanceCriteria),
+    deliveryMinutes: request.deliveryMinutes,
     createdAt: now,
     updatedAt: now
   };
@@ -5436,15 +5647,15 @@ ${file.content}`).join("\n\n");
       }
     ) : fallbackCriteria(criteriaList, corpus, structuralPassed);
   }
-  const report = {
+  const report2 = {
     taskId,
     passed: structuralPassed && criteria.every((item) => item.ok),
     checks,
     criteria,
     verifiedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
-  writeTaskFile(taskId, "test-report.json", JSON.stringify(report, null, 2));
-  return report;
+  writeTaskFile(taskId, "test-report.json", JSON.stringify(report2, null, 2));
+  return report2;
 }
 
 // backend/src/agents/testing.ts
@@ -5680,20 +5891,20 @@ ${tokens || ""}`.toLowerCase();
       detail: ok ? `Verified against generated files for: ${criterion}` : reasons.join("; ") || `Could not verify: ${criterion}`
     };
   });
-  const report = {
+  const report2 = {
     taskId,
     passed: structuralPassed && criteria.every((item) => item.ok),
     checks,
     criteria,
     verifiedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
-  writeTaskFile(taskId, "test-report.json", JSON.stringify(report, null, 2));
-  return report;
+  writeTaskFile(taskId, "test-report.json", JSON.stringify(report2, null, 2));
+  return report2;
 }
-function verificationFailureSummary(report, websiteTask) {
+function verificationFailureSummary(report2, websiteTask) {
   const failed = [
-    ...report.checks.filter((item) => !item.ok).map((item) => `${item.name}: ${item.detail}`),
-    ...report.criteria.filter((item) => !item.ok).map((item) => `${item.criterion}: ${item.detail}`)
+    ...report2.checks.filter((item) => !item.ok).map((item) => `${item.name}: ${item.detail}`),
+    ...report2.criteria.filter((item) => !item.ok).map((item) => `${item.criterion}: ${item.detail}`)
   ];
   const headline = websiteTask ? "Testing Agent found missing files, syntax errors, or acceptance-criteria failures." : "Testing Agent found missing deliverable files, syntax errors, or acceptance-criteria failures.";
   return failed.length > 0 ? `${headline} ${failed.join("; ")}` : headline;
@@ -5712,30 +5923,30 @@ async function runTestingAgent(taskId) {
     },
     status: "running"
   });
-  const report = websiteTask ? verifyGeneratedSiteOnDisk(taskId) : await verifyDeveloperDeliverablesOnDisk(taskId);
+  const report2 = websiteTask ? verifyGeneratedSiteOnDisk(taskId) : await verifyDeveloperDeliverablesOnDisk(taskId);
   const deliverable = {
     type: "test-report",
     location: `generated/${taskId}/test-report.json`,
     previewUrl: `${getPublicBaseUrl()}/preview/${taskId}/`,
     summary: labelTestAi(
-      report.passed ? websiteTask ? "Testing Agent verified that the generated website files exist, parse cleanly, and match the acceptance criteria." : "Testing Agent verified that the delivered files exist, parse cleanly, and match the acceptance criteria." : verificationFailureSummary(report, websiteTask)
+      report2.passed ? websiteTask ? "Testing Agent verified that the generated website files exist, parse cleanly, and match the acceptance criteria." : "Testing Agent verified that the delivered files exist, parse cleanly, and match the acceptance criteria." : verificationFailureSummary(report2, websiteTask)
     ),
-    verified: report.passed
+    verified: report2.passed
   };
   recordMessage({
     taskId,
     fromAgent: "testing_agent",
     toAgent: "orchestrator",
     action: "verification_complete",
-    status: report.passed ? "completed" : "failed",
+    status: report2.passed ? "completed" : "failed",
     deliverable,
     summary: deliverable.summary,
     evidence: [
-      ...report.checks.map((item) => `${item.name}:${item.ok ? "pass" : "fail"}`),
-      ...report.criteria.map((item) => `criterion:${item.ok ? "pass" : "fail"}:${item.criterion}`)
+      ...report2.checks.map((item) => `${item.name}:${item.ok ? "pass" : "fail"}`),
+      ...report2.criteria.map((item) => `criterion:${item.ok ? "pass" : "fail"}:${item.criterion}`)
     ]
   });
-  return { deliverable, report };
+  return { deliverable, report: report2 };
 }
 
 // backend/src/agents/pipeline.ts
@@ -5748,14 +5959,27 @@ function updateSubtask(task, agentId, status, result) {
   };
 }
 async function runAgentPipeline(taskId) {
+  try {
+    await runPipeline(taskId);
+  } finally {
+    await settleDelivery(taskId);
+    await flushPersistence();
+  }
+  return taskStore.get(taskId);
+}
+async function runPipeline(taskId) {
   let task = taskStore.get(taskId);
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
   const selected = task.selectedAgents;
+  const save = (next) => {
+    assertDeliveryOpen(taskId);
+    return taskStore.set(next);
+  };
   for (const agentId of selected) setAgentBusy(agentId, true);
   try {
-    task = taskStore.set({ ...task, status: "running" /* Running */ });
+    task = save({ ...task, status: "running" /* Running */ });
     const starterAgent = selected.find((agentId) => agentId !== "testing_agent") || selected[0] || "testing_agent";
     recordMessage({
       taskId,
@@ -5768,23 +5992,23 @@ async function runAgentPipeline(taskId) {
       summary: "Orchestrator started the funded agent pipeline."
     });
     if (selected.includes("backend_agent")) {
-      task = taskStore.set(updateSubtask(task, "backend_agent", "running" /* Running */));
+      task = save(updateSubtask(task, "backend_agent", "running" /* Running */));
       const backendDeliverable = await runBackendAgent(taskId);
-      task = taskStore.set({
+      task = save({
         ...updateSubtask(task, "backend_agent", "completed" /* Completed */, backendDeliverable),
         deliverables: [...task.deliverables, backendDeliverable]
       });
     }
     if (selected.includes("frontend_agent")) {
-      task = taskStore.set(updateSubtask(task, "frontend_agent", "running" /* Running */));
+      task = save(updateSubtask(task, "frontend_agent", "running" /* Running */));
       if (selected.includes("design_agent")) {
-        task = taskStore.set(updateSubtask(task, "design_agent", "running" /* Running */));
+        task = save(updateSubtask(task, "design_agent", "running" /* Running */));
       }
       const frontendDeliverable = await runFrontendAgent(taskId);
       const previewUrl = `${getPublicBaseUrl()}/preview/${taskId}/`;
       frontendDeliverable.previewUrl = previewUrl;
       task = taskStore.get(taskId);
-      task = taskStore.set({
+      task = save({
         ...updateSubtask(
           updateSubtask(task, "frontend_agent", "completed" /* Completed */, frontendDeliverable),
           "design_agent",
@@ -5809,6 +6033,7 @@ async function runAgentPipeline(taskId) {
           await verifyExternalAgentWebhook(endpointUrl);
           markDeveloperWebhookVerified(agentId);
         } catch (error) {
+          assertDeliveryOpen(taskId);
           const summary = error instanceof Error ? error.message : `Registered agent ${agentId} webhook is not verified.`;
           recordMessage({
             taskId,
@@ -5819,14 +6044,14 @@ async function runAgentPipeline(taskId) {
             summary
           });
           reputationStore.adjust(selected, -5);
-          return taskStore.set({
+          return save({
             ...updateSubtask(task, agentId, "failed" /* Failed */),
             status: "failed" /* Failed */
           });
         }
       }
       const subtask = task.subtasks.find((item) => item.assignedAgent === agentId);
-      task = taskStore.set(updateSubtask(task, agentId, "running" /* Running */));
+      task = save(updateSubtask(task, agentId, "running" /* Running */));
       recordMessage({
         taskId,
         fromAgent: "orchestrator",
@@ -5848,7 +6073,7 @@ async function runAgentPipeline(taskId) {
           summary
         });
         reputationStore.adjust(selected, -5);
-        return taskStore.set({
+        return save({
           ...updateSubtask(task, agentId, "failed" /* Failed */),
           status: "failed" /* Failed */
         });
@@ -5862,7 +6087,7 @@ async function runAgentPipeline(taskId) {
           budgetUsdc: subtask?.priceUsdc || task.quotedPriceUsdc || task.budgetUsdc
         });
         task = taskStore.get(taskId);
-        task = taskStore.set({
+        task = save({
           ...updateSubtask(task, agentId, "completed" /* Completed */, result.deliverable),
           deliverables: [...task.deliverables, result.deliverable]
         });
@@ -5877,6 +6102,7 @@ async function runAgentPipeline(taskId) {
           evidence: result.files.map((file) => `generated/${taskId}/${file}`)
         });
       } catch (error) {
+        assertDeliveryOpen(taskId);
         const summary = error instanceof Error ? error.message : `External agent ${agentId} webhook failed`;
         recordMessage({
           taskId,
@@ -5887,7 +6113,7 @@ async function runAgentPipeline(taskId) {
           summary
         });
         reputationStore.adjust(selected, -5);
-        return taskStore.set({
+        return save({
           ...updateSubtask(taskStore.get(taskId), agentId, "failed" /* Failed */),
           status: "failed" /* Failed */
         });
@@ -5896,11 +6122,11 @@ async function runAgentPipeline(taskId) {
     const previewUri = `${getPublicBaseUrl()}/preview/${taskId}/`;
     let verificationSummary = "Deliverables passed Testing Agent verification";
     if (selected.includes("testing_agent")) {
-      task = taskStore.set(updateSubtask(task, "testing_agent", "running" /* Running */));
-      const { deliverable, report } = await runTestingAgent(taskId);
+      task = save(updateSubtask(task, "testing_agent", "running" /* Running */));
+      const { deliverable, report: report2 } = await runTestingAgent(taskId);
       task = taskStore.get(taskId);
-      if (!report.passed) {
-        const summary = verificationFailureSummary(report, taskIncludesWebsiteAgents(selected));
+      if (!report2.passed) {
+        const summary = verificationFailureSummary(report2, taskIncludesWebsiteAgents(selected));
         recordMessage({
           taskId,
           fromAgent: "testing_agent",
@@ -5910,7 +6136,7 @@ async function runAgentPipeline(taskId) {
           summary
         });
         reputationStore.adjust(selected, -5);
-        return taskStore.set({
+        return save({
           ...updateSubtask(task, "testing_agent", "failed" /* Failed */, deliverable),
           deliverables: [...task.deliverables, deliverable],
           status: "failed" /* Failed */
@@ -5921,7 +6147,7 @@ async function runAgentPipeline(taskId) {
         verified: true,
         previewUrl: previewUri
       }));
-      task = taskStore.set({
+      task = save({
         ...updateSubtask(task, "testing_agent", "completed" /* Completed */, deliverable),
         deliverables: verifiedDeliverables,
         status: "running" /* Running */,
@@ -5939,7 +6165,7 @@ async function runAgentPipeline(taskId) {
           summary: validation.detail
         });
         reputationStore.adjust(selected, -5);
-        return taskStore.set({
+        return save({
           ...task,
           status: "failed" /* Failed */
         });
@@ -5950,7 +6176,7 @@ async function runAgentPipeline(taskId) {
         verified: true,
         previewUrl: previewUri
       }));
-      task = taskStore.set({
+      task = save({
         ...task,
         deliverables: verifiedDeliverables,
         status: "running" /* Running */,
@@ -5971,12 +6197,13 @@ async function runAgentPipeline(taskId) {
     }
     let submitError;
     try {
-      await chainVerifier.submitWorkIfConfigured({
+      await submitWorkInTime(taskId, {
         escrowAddress: task.escrowAddress,
         onChainTaskId: task.onChainTaskId,
         deliverableUri: previewUri
       });
     } catch (error) {
+      if (error instanceof DeliveryClosedError) throw error;
       submitError = error instanceof Error ? error.message : String(error);
     }
     let onChainStatus;
@@ -6007,7 +6234,9 @@ async function runAgentPipeline(taskId) {
     });
     return taskStore.get(taskId);
   } catch (error) {
+    if (error instanceof DeliveryClosedError) return taskStore.get(taskId);
     const current = taskStore.get(taskId);
+    if (current?.deliveryDeadline && isGivenUp(current)) return current;
     if (current) {
       const summary = errorSummary(error);
       recordMessage({
@@ -6029,7 +6258,6 @@ async function runAgentPipeline(taskId) {
     throw error;
   } finally {
     for (const agentId of selected) setAgentBusy(agentId, false);
-    await flushPersistence();
   }
 }
 
@@ -6164,17 +6392,21 @@ function markTaskRuled(task, onChain) {
     }
   });
 }
-async function syncTaskFromChain(task) {
-  if (!task.escrowAddress || !task.onChainTaskId) {
-    return task;
+async function syncTaskFromChain(loaded) {
+  if (!loaded.escrowAddress || !loaded.onChainTaskId) {
+    return loaded;
   }
+  const task = await settleDelivery(loaded.id) ?? loaded;
   let onChain;
   try {
-    onChain = await chainVerifier.readTask(task.escrowAddress, task.onChainTaskId);
+    onChain = await chainVerifier.readTask(loaded.escrowAddress, loaded.onChainTaskId);
   } catch {
     return task;
   }
-  let current = task;
+  if (onChain.status === 5 /* Refunded */ && BigInt(onChain.disputedBy) === 0n && !task.dispute) {
+    return markTaskRefunded(task);
+  }
+  let current = taskStore.get(task.id) ?? task;
   const submittedOnChain = onChain.status === 2 /* Submitted */ || onChain.status === 3 /* Disputed */ || onChain.status === 4 /* Released */ || onChain.status === 5 /* Refunded */;
   if ((current.status === "running" /* Running */ || current.status === "funded" /* Funded */) && deliverablesVerified(current) && submittedOnChain) {
     current = taskStore.set({ ...current, status: "submitted" /* Submitted */ });
@@ -6275,16 +6507,24 @@ tasksRouter.post(
       acceptanceCriteriaHash: task.acceptanceCriteriaHash,
       taskId
     });
+    const deliveryDeadline = await startDeadline({ ...task, escrowAddress: payload.escrowAddress });
+    const latest = getTaskOrThrow(taskId);
+    if (sameTxHash(latest.fundTxHash, payload.txHash)) {
+      res.json({ task: latest });
+      return;
+    }
     const funded = taskStore.set({
-      ...task,
+      ...latest,
       status: "funded" /* Funded */,
       escrowAddress: payload.escrowAddress,
       onChainTaskId: payload.onChainTaskId,
-      fundTxHash: payload.txHash
+      fundTxHash: payload.txHash,
+      deliveryDeadline
     });
+    scheduleDeadline(funded);
     void runAgentPipeline(taskId).catch((error) => {
       const current = taskStore.get(taskId);
-      if (current && current.status !== "failed" /* Failed */) {
+      if (current && current.status !== "failed" /* Failed */ && current.status !== "refunded" /* Refunded */) {
         taskStore.set({ ...current, status: "failed" /* Failed */ });
       }
       console.error(`Agent pipeline failed for ${taskId}:`, error instanceof Error ? error.message : error);
@@ -6402,7 +6642,7 @@ tasksRouter.post(
         raisedBy: payload.raisedBy,
         evidenceUri,
         status: "open" /* Open */,
-        klerosCaseUrl: `${CHAIN_CONFIG.klerosCourtUrl}/cases/${onChain.disputeId}`,
+        klerosCaseUrl: `${CHAIN_CONFIG.klerosCourtUrl}/#/cases/${onChain.disputeId}`,
         createdAt: (/* @__PURE__ */ new Date()).toISOString()
       }
     });
