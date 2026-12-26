@@ -35,7 +35,7 @@ All four built-in agents use the Agent Demo wallet `0x6c6e5D82892b46382D24bca272
 
 `POST /api/tasks/:id/confirm-funded` reads the Arbitrum Sepolia receipt and escrow `getTask`. It does not trust the client body alone. After verification it starts the agent pipeline asynchronously.
 
-The pipeline writes a real shoe store under `backend/generated/<taskId>/`. Frontend Agent hires Design Agent with `action: "subcontract_task"` and `hiredBy: "frontend_agent"`. Testing Agent checks that the files exist and that cart/checkout logic works before the task is marked `submitted`.
+The pipeline writes a real custom website under `backend/generated/<taskId>/` for the client's actual task prompt. Design Agent writes `logo.svg`, `styles.css`, and `design-tokens.json`. Backend Agent writes `data.json` and `store.js`. Frontend Agent hires Design Agent with `action: "subcontract_task"` and `hiredBy: "frontend_agent"`, then writes `index.html` and `app.js`. Testing Agent checks that the files exist, parse cleanly, and match the acceptance criteria before the task is marked `submitted`. If the LLM is not configured or returns invalid output, the subtask fails with the real error. The pipeline does not fall back to a hardcoded shoe store.
 
 ## Folder map
 
@@ -109,7 +109,7 @@ The backend generates an id such as `dev_copy_agent_a1b2c3`, sets starter reputa
 
 `GET /api/agents` then returns the four built-in agents plus every registered developer agent, each with its live reputation.
 
-The Orchestrator includes registered developer agents in the marketplace catalog for `POST /api/tasks/plan`. If none are selected, the built-in four-agent shoe-store plan is unchanged.
+The Orchestrator includes registered developer agents in the marketplace catalog for `POST /api/tasks/plan`. If none are selected, the built-in four-agent website plan is unchanged.
 
 ### External agent webhook
 
@@ -170,7 +170,7 @@ Optional:
 
 1. Stay inside `/backend`. Edit `/shared/types.ts` only for agreed API changes.
 2. Do not edit `/frontend` or `/contracts`.
-3. Implement the shoe-store demo path: Orchestrator splits work, frontend agent may hire design agent, testing agent verifies the output.
+3. Implement the custom-website path for any task prompt: Orchestrator splits work, frontend agent may hire design agent, testing agent verifies the output.
 4. Agents exchange structured `AgentMessage` JSON. Verify deliverable files exist.
 5. Never give an AI model unrestricted wallet access.
 6. Run `npm run typecheck` after TypeScript changes.

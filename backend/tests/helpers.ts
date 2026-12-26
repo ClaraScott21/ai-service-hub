@@ -10,9 +10,12 @@ import { taskStore } from "../src/store/memory";
 import { reputationStore } from "../src/store/reputation";
 import {
   EscrowTaskStatus,
+  TaskStatus,
   type Hex,
   type OnChainTask,
+  type TaskRecord,
 } from "../../shared/types";
+import { createDispatchingLlm } from "./mock-site-llm";
 
 export const CLIENT = "0xefef200D2b22968fa219B21Ae032713F4799eBD5";
 export const AGENT = "0x6c6e5D82892b46382D24bca272da895Acd59dd76";
@@ -41,13 +44,7 @@ export function installMocks(options?: {
   reputationStore.resetForTests();
   resetDeveloperAgentsForTests();
   resetPlanRateLimitForTests();
-  setLlmClientForTests(
-    options?.llm || {
-      async completeJson() {
-        return mockPlan;
-      },
-    }
-  );
+  setLlmClientForTests(options?.llm || createDispatchingLlm(mockPlan));
   setPinataClientForTests(
     options?.pinata || {
       async pinJson() {
@@ -158,6 +155,25 @@ export async function startTestServer() {
   }
 
   return { baseUrl, request, close };
+}
+
+export function seedTask(taskId: string, overrides: Partial<TaskRecord> = {}): TaskRecord {
+  const now = new Date().toISOString();
+  return taskStore.set({
+    id: taskId,
+    clientWallet: CLIENT,
+    description: "Build a specialty coffee shop website with menu, cart, and order confirmation.",
+    budgetUsdc: "10000000",
+    quotedPriceUsdc: "6000000",
+    status: TaskStatus.Running,
+    selectedAgents: ["frontend_agent", "design_agent", "backend_agent", "testing_agent"],
+    subtasks: [],
+    deliverables: [],
+    acceptanceCriteria: "The menu lists each item with its name and price, cart updates quantity, and checkout shows an order confirmation.",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  });
 }
 
 export async function waitForStatus(

@@ -7,6 +7,7 @@ import { after, before, describe, it } from "node:test";
 import { GENERATED_ROOT } from "../src/config";
 import { setLlmClientForTests } from "../src/services/llm";
 import { CLIENT, ESCROW, TX, installMocks, mockPlan, startTestServer, waitForStatus } from "./helpers";
+import { createDispatchingLlm } from "./mock-site-llm";
 
 const DEV_WALLET = "0x6c6e5D82892b46382D24bca272da895Acd59dd76";
 
@@ -168,18 +169,20 @@ describe("developer agent registration and webhooks", () => {
 
       let capturedSystem = "";
       let capturedUser = "";
+      const plan = {
+        ...mockPlan,
+        selectedAgents: [...mockPlan.selectedAgents, developerId],
+        subtasks: [
+          ...mockPlan.subtasks,
+          { assignedAgent: developerId, description: "Write extra product copy" },
+        ],
+      };
+      const dispatcher = createDispatchingLlm(plan);
       setLlmClientForTests({
         async completeJson(system: string, user: string) {
           capturedSystem = system;
           capturedUser = user;
-          return {
-            ...mockPlan,
-            selectedAgents: [...mockPlan.selectedAgents, developerId],
-            subtasks: [
-              ...mockPlan.subtasks,
-              { assignedAgent: developerId, description: "Write extra product copy" },
-            ],
-          };
+          return dispatcher.completeJson(system, user);
         },
       });
 
@@ -228,18 +231,16 @@ describe("developer agent registration and webhooks", () => {
     try {
       const created = await registerAgent(server, webhook.endpointUrl);
       const developerId = created.body.agent.id as string;
-      setLlmClientForTests({
-        async completeJson() {
-          return {
-            ...mockPlan,
-            selectedAgents: [...mockPlan.selectedAgents, developerId],
-            subtasks: [
-              ...mockPlan.subtasks,
-              { assignedAgent: developerId, description: "Write extra product copy" },
-            ],
-          };
-        },
-      });
+      setLlmClientForTests(
+        createDispatchingLlm({
+          ...mockPlan,
+          selectedAgents: [...mockPlan.selectedAgents, developerId],
+          subtasks: [
+            ...mockPlan.subtasks,
+            { assignedAgent: developerId, description: "Write extra product copy" },
+          ],
+        })
+      );
 
       const planned = await server.request("/api/tasks/plan", {
         method: "POST",
@@ -311,18 +312,16 @@ describe("developer agent registration and webhooks", () => {
     try {
       const created = await registerAgent(server, webhook.endpointUrl);
       const developerId = created.body.agent.id as string;
-      setLlmClientForTests({
-        async completeJson() {
-          return {
-            ...mockPlan,
-            selectedAgents: [...mockPlan.selectedAgents, developerId],
-            subtasks: [
-              ...mockPlan.subtasks,
-              { assignedAgent: developerId, description: "Write extra product copy" },
-            ],
-          };
-        },
-      });
+      setLlmClientForTests(
+        createDispatchingLlm({
+          ...mockPlan,
+          selectedAgents: [...mockPlan.selectedAgents, developerId],
+          subtasks: [
+            ...mockPlan.subtasks,
+            { assignedAgent: developerId, description: "Write extra product copy" },
+          ],
+        })
+      );
 
       const planned = await server.request("/api/tasks/plan", {
         method: "POST",
@@ -369,18 +368,16 @@ describe("developer agent registration and webhooks", () => {
     try {
       const created = await registerAgent(server, webhook.endpointUrl);
       const developerId = created.body.agent.id as string;
-      setLlmClientForTests({
-        async completeJson() {
-          return {
-            ...mockPlan,
-            selectedAgents: [...mockPlan.selectedAgents, developerId],
-            subtasks: [
-              ...mockPlan.subtasks,
-              { assignedAgent: developerId, description: "Write extra product copy" },
-            ],
-          };
-        },
-      });
+      setLlmClientForTests(
+        createDispatchingLlm({
+          ...mockPlan,
+          selectedAgents: [...mockPlan.selectedAgents, developerId],
+          subtasks: [
+            ...mockPlan.subtasks,
+            { assignedAgent: developerId, description: "Write extra product copy" },
+          ],
+        })
+      );
 
       const planned = await server.request("/api/tasks/plan", {
         method: "POST",
