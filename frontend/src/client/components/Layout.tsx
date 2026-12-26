@@ -1,21 +1,20 @@
-import { ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { CHAIN_CONFIG } from "@shared/types";
 import { Notice, SECONDARY_BUTTON } from "../../components/ui";
+import { readSavedCreateTx } from "../../lib/payment";
 import { WalletControls } from "../../components/WalletControls";
 import { useCurrentTask } from "../context/CurrentTaskContext";
+import { usePlanConfirmation } from "../hooks/usePlanConfirmation";
 import { useTask } from "../hooks/useTask";
 import { nextStep, stepStates, type StepId, type StepState } from "../lib/taskStatus";
 import { TaskStatusBadge } from "./TaskStatusBadge";
 
-export type ViewId = "marketplace" | "run" | "preview" | "dispute";
-
-/** Creating and paying are on the same page. */
-const STEPS: { id: StepId; view: ViewId; label: string; note?: string }[] = [
-  { id: "create", view: "marketplace", label: "Create task" },
-  { id: "pay", view: "marketplace", label: "Pay" },
-  { id: "work", view: "run", label: "Agents work" },
-  { id: "review", view: "preview", label: "Review" },
-  { id: "dispute", view: "dispute", label: "Dispute", note: "only if needed" },
+const STEPS: { id: StepId; label: string; note?: string }[] = [
+  { id: "create", label: "Create task" },
+  { id: "pay", label: "Pay" },
+  { id: "work", label: "Agents work" },
+  { id: "review", label: "Review" },
+  { id: "dispute", label: "Dispute", note: "only if needed" },
 ];
 
 const CIRCLE: Record<StepState, string> = {
@@ -32,30 +31,23 @@ const STATE_TEXT: Record<StepState, string> = {
 };
 
 export function Layout({
-  view,
-  onViewChange,
+  step: openStep,
+  onOpenStep,
   children,
 }: {
-  view: ViewId;
-  onViewChange: (view: ViewId) => void;
+  step: StepId;
+  onOpenStep: (step: StepId) => void;
   children: ReactNode;
 }) {
   const { taskId } = useCurrentTask();
   const { data: task } = useTask(taskId);
-  const [openStep, setOpenStep] = useState<StepId>("create");
-  const states = stepStates(task);
-  const next = !taskId || task ? nextStep(task) : null;
-
-  function openStepPage(step: (typeof STEPS)[number]) {
-    setOpenStep(step.id);
-    onViewChange(step.view);
-    // Waits until the page is on screen.
-    setTimeout(() => {
-      const target = step.id === "pay" ? document.getElementById("pay") : null;
-      if (target) target.scrollIntoView({ block: "start" });
-      else window.scrollTo(0, 0);
-    });
-  }
+  const { isConfirmed } = usePlanConfirmation(task);
+  // A payment that was already sent also counts, for example after a page refresh.
+  const isPlanConfirmed = isConfirmed || (!!task && !!readSavedCreateTx(task.id));
+  const states = stepStates(task, isPlanConfirmed);
+  // The chat already asks what to build, so an empty first step needs no extra box.
+  const isFirstStep = !taskId && openStep === "create";
+  const next = !isFirstStep && (!taskId || task) ? nextStep(task, isPlanConfirmed) : null;
 
   return (
     <div className="min-h-screen">
@@ -74,7 +66,7 @@ export function Layout({
       <nav aria-label="Steps" className="border-b border-slate-800 bg-slate-950/30">
         <ol className="mx-auto grid max-w-6xl grid-cols-5 gap-1 px-2 py-3 sm:gap-2 sm:px-6">
           {STEPS.map((step, index) => {
-            const isOpen = step.view === view && (view !== "marketplace" || step.id === openStep);
+            const isOpen = step.id === openStep;
             const state = states[step.id];
             return (
               <li key={step.id} className="min-w-0">
@@ -84,7 +76,7 @@ export function Layout({
                   className={`flex h-full w-full flex-col items-center gap-1.5 rounded-lg px-1 py-2 text-center transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 sm:flex-row sm:gap-3 sm:px-3 sm:text-left ${
                     isOpen ? "bg-slate-800 text-slate-50" : "text-slate-300 hover:bg-slate-900"
                   }`}
-                  onClick={() => openStepPage(step)}
+                  onClick={() => onOpenStep(step.id)}
                 >
                   <span
                     aria-hidden="true"
@@ -116,18 +108,15 @@ export function Layout({
                 {task ? <TaskStatusBadge status={task.status} /> : null}
                 <p>{next.text}</p>
               </div>
-              {STEPS.filter(
-                (step) => step.id === next.step && (step.view !== view || step.id === "pay")
-              ).map((step) => (
+              {next.step !== openStep ? (
                 <button
-                  key={step.id}
                   type="button"
                   className={SECONDARY_BUTTON}
-                  onClick={() => openStepPage(step)}
+                  onClick={() => onOpenStep(next.step)}
                 >
                   {next.action}
                 </button>
-              ))}
+              ) : null}
             </div>
           </Notice>
         ) : null}

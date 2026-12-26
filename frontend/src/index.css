@@ -13,3 +13,35 @@ body {
   color: #e8eefc;
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
 }
+
+/* Workflow map on the "Agents work" step. */
+.map-grid {
+  background-image: radial-gradient(rgb(51 65 85 / 0.55) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.map-working {
+  box-shadow: 0 0 12px rgb(56 189 248 / 0.6);
+  animation: map-pulse 1.8s ease-in-out infinite;
+}
+.map-flow {
+  stroke-dasharray: 5 4;
+  animation: map-flow 0.9s linear infinite;
+}
+@keyframes map-pulse {
+  50% {
+    box-shadow:
+      0 0 22px rgb(56 189 248 / 0.95),
+      0 0 48px rgb(56 189 248 / 0.45);
+  }
+}
+@keyframes map-flow {
+  to {
+    stroke-dashoffset: -9;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-working,
+  .map-flow {
+    animation: none;
+  }
+}

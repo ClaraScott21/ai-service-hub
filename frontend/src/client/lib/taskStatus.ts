@@ -26,11 +26,33 @@ export const SUBTASK_STATUS: Record<SubtaskStatus, { text: string; tone: Tone }>
   [SubtaskStatus.Disputed]: { text: "In dispute", tone: "warning" },
 };
 
-export type StepId = "create" | "pay" | "work" | "review" | "dispute";
+export const STEP_IDS = ["create", "pay", "work", "review", "dispute"] as const;
+export type StepId = (typeof STEP_IDS)[number];
 export type StepState = "todo" | "now" | "done" | "problem";
 
-/** Which steps are done. It only reads the task that the backend returned. */
-export function stepStates(task: TaskRecord | undefined): Record<StepId, StepState> {
+/** The step that a task is at now. It only reads the status that the backend returned. */
+export function stageOf(task: TaskRecord): StepId {
+  switch (task.status) {
+    case TaskStatus.Draft:
+    case TaskStatus.Planned:
+    case TaskStatus.AwaitingFunding:
+      return "pay";
+    case TaskStatus.Funded:
+    case TaskStatus.Running:
+    case TaskStatus.Failed:
+      return "work";
+    case TaskStatus.Disputed:
+      return "dispute";
+    default:
+      return task.dispute ? "dispute" : "review";
+  }
+}
+
+/** Which steps are done. It only reads the task and if the client confirmed its plan. */
+export function stepStates(
+  task: TaskRecord | undefined,
+  isPlanConfirmed: boolean
+): Record<StepId, StepState> {
   const steps: Record<StepId, StepState> = {
     create: "now",
     pay: "todo",
@@ -38,7 +60,7 @@ export function stepStates(task: TaskRecord | undefined): Record<StepId, StepSta
     review: "todo",
     dispute: "todo",
   };
-  if (!task) return steps;
+  if (!task || (!task.fundTxHash && !isPlanConfirmed)) return steps;
   steps.create = "done";
   steps.pay = task.fundTxHash ? "done" : "now";
   switch (task.status) {
@@ -67,7 +89,8 @@ export function stepStates(task: TaskRecord | undefined): Record<StepId, StepSta
 
 /** One sentence that says what to do next, and the step where it happens. */
 export function nextStep(
-  task: TaskRecord | undefined
+  task: TaskRecord | undefined,
+  isPlanConfirmed: boolean
 ): { text: string; step: StepId; action: string; tone: Tone } {
   switch (task?.status) {
     case undefined:
@@ -80,8 +103,16 @@ export function nextStep(
     case TaskStatus.Draft:
     case TaskStatus.Planned:
     case TaskStatus.AwaitingFunding:
+      if (!isPlanConfirmed) {
+        return {
+          text: "Your plan is ready. Check the final list and press Confirm.",
+          step: "create",
+          action: "Check the plan",
+          tone: "info",
+        };
+      }
       return {
-        text: "Your plan is ready. Check the final list, then pay.",
+        text: "You confirmed the plan. Now pay to start the work.",
         step: "pay",
         action: "Go to payment",
         tone: "info",

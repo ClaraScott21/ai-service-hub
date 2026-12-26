@@ -34,7 +34,7 @@ export function PaymentPanel({
   else if (wallet.address.toLowerCase() !== task.clientWallet.toLowerCase())
     blockedReason = "Connect the wallet that made this plan.";
   else if (!wallet.isCorrectChain) blockedReason = "Switch your wallet to Arbitrum Sepolia.";
-  else if (!isFinalListAccepted) blockedReason = "Confirm the final list above to pay.";
+  else if (!isFinalListAccepted) blockedReason = "Confirm the final list to pay.";
 
   return (
     <div className="space-y-4 border-t border-slate-800 pt-5 text-sm">

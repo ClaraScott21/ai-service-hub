@@ -2,7 +2,6 @@ import type { AgentProfile, TaskRecord } from "@shared/types";
 import { useIsPaying } from "../hooks/usePayment";
 import { formatUsdcPrice } from "../../lib/format";
 import { Badge, CARD, H3, Notice, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../../components/ui";
-import { PaymentPanel } from "./PaymentPanel";
 import { TaskStatusBadge } from "./TaskStatusBadge";
 
 /** Shows a plan exactly as the backend returned it. */
@@ -25,10 +24,10 @@ export function PlanSummary({
     !!connectedAddress && connectedAddress.toLowerCase() !== task.clientWallet.toLowerCase();
 
   return (
-    <section id="pay" className={`${CARD} scroll-mt-4 space-y-6`}>
+    <section id="plan" className={`${CARD} scroll-mt-4 space-y-6`}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-2">
-          <h3 className={H3}>{task.fundTxHash ? "Your plan" : "Check your plan and pay"}</h3>
+          <h3 className={H3}>{task.fundTxHash ? "Your plan" : "Check your plan"}</h3>
           <TaskStatusBadge status={task.status} />
         </div>
         <div className="sm:text-right">
@@ -127,7 +126,6 @@ export function PlanSummary({
           {task.clientWallet.slice(-4)}). Connect that wallet, or make a new plan.
         </Notice>
       ) : null}
-      <PaymentPanel key={task.id} task={task} isFinalListAccepted={isFinalListAccepted} />
     </section>
   );
 }

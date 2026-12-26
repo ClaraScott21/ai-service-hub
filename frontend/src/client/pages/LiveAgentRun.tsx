@@ -1,7 +1,7 @@
 import { TaskStatus } from "@shared/types";
 import { ErrorMessage } from "../../components/ErrorMessage";
-import { Badge, CARD, Empty, H3, Loading, Notice, PageHeader } from "../../components/ui";
-import { TaskStatusBadge } from "../components/TaskStatusBadge";
+import { Badge, CARD, Empty, Loading, Notice, PageHeader } from "../../components/ui";
+import { WorkflowMap } from "../components/WorkflowMap";
 import { useCurrentTask } from "../context/CurrentTaskContext";
 import { useAgents } from "../hooks/useAgents";
 import { useTask } from "../hooks/useTask";
@@ -45,21 +45,6 @@ export function LiveAgentRun() {
 
       {task ? (
         <>
-          <div className={`${CARD} space-y-3`}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className={H3}>Your task</h3>
-              <span role="status">
-                <TaskStatusBadge status={task.status} />
-              </span>
-            </div>
-            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-300">
-              {task.description}
-            </p>
-            <p className="text-xs text-slate-400">
-              Last update: {new Date(task.updatedAt).toLocaleString()}
-            </p>
-          </div>
-
           {isNotPaid ? (
             <Notice tone="warning">
               Work has not started. Agents start after the payment is confirmed.
@@ -73,13 +58,22 @@ export function LiveAgentRun() {
           ) : null}
           {task.status === TaskStatus.Failed ? (
             <ErrorMessage>
-              This task failed. Subtasks below show their last saved status, so one may still say
-              working.
+              This task failed. The map shows the last status that the backend saved for each agent.
             </ErrorMessage>
           ) : null}
 
-          <div>
-            <h3 className={H3}>Who is doing what</h3>
+          <WorkflowMap task={task} agents={agents.data ?? []} />
+          <p className="text-xs text-slate-400">
+            Last update: {new Date(task.updatedAt).toLocaleString()}
+          </p>
+
+          <details className="rounded-xl border border-slate-800 bg-slate-900/40 px-4 py-3">
+            <summary className="cursor-pointer text-sm text-slate-300">
+              See full task details and results
+            </summary>
+            <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-300">
+              {task.description}
+            </p>
             {task.subtasks.length === 0 ? (
               <div className="mt-3">
                 <Empty>The backend returned no subtasks.</Empty>
@@ -109,7 +103,7 @@ export function LiveAgentRun() {
                 </li>
               ))}
             </ul>
-          </div>
+          </details>
         </>
       ) : null}
     </section>
