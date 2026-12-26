@@ -1,12 +1,32 @@
 import dotenv from "dotenv";
+import fs from "fs";
+import os from "os";
 import path from "path";
 import { CHAIN_CONFIG } from "../../shared/types";
 
 dotenv.config({ path: path.resolve(__dirname, "../.env") });
 
 export const BACKEND_ROOT = path.resolve(__dirname, "..");
-export const GENERATED_ROOT = path.resolve(BACKEND_ROOT, "generated");
-export const DATA_ROOT = path.resolve(BACKEND_ROOT, "data");
+
+function resolveWritableRoot(preferred: string, tmpName: string): string {
+  try {
+    fs.mkdirSync(preferred, { recursive: true });
+    const probe = path.join(preferred, ".write-probe");
+    fs.writeFileSync(probe, "ok");
+    fs.unlinkSync(probe);
+    return preferred;
+  } catch {
+    const fallback = path.join(os.tmpdir(), tmpName);
+    fs.mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
+}
+
+export const GENERATED_ROOT = resolveWritableRoot(
+  path.resolve(BACKEND_ROOT, "generated"),
+  "agenttrust-generated"
+);
+export const DATA_ROOT = resolveWritableRoot(path.resolve(BACKEND_ROOT, "data"), "agenttrust-data");
 export const SHARED_ABI_PATH = path.resolve(BACKEND_ROOT, "../shared/abi/AgentTrustEscrow.json");
 
 export function getPort(): number {

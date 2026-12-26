@@ -19,12 +19,16 @@ export function normalizeOnChainTaskId(onChainTaskId: string): string {
 }
 
 function persist(): void {
-  fs.mkdirSync(DATA_ROOT, { recursive: true });
-  fs.writeFileSync(TASKS_FILE, JSON.stringify([...tasks.values()], null, 2));
-  fs.writeFileSync(
-    MESSAGES_FILE,
-    JSON.stringify(Object.fromEntries(messages.entries()), null, 2)
-  );
+  try {
+    fs.mkdirSync(DATA_ROOT, { recursive: true });
+    fs.writeFileSync(TASKS_FILE, JSON.stringify([...tasks.values()], null, 2));
+    fs.writeFileSync(
+      MESSAGES_FILE,
+      JSON.stringify(Object.fromEntries(messages.entries()), null, 2)
+    );
+  } catch {
+    // Keep the in-memory records if the host filesystem cannot persist them.
+  }
 }
 
 function load(): void {

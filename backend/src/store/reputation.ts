@@ -37,8 +37,12 @@ function load(): ReputationMap {
 let scores = load();
 
 function persist(): void {
-  fs.mkdirSync(DATA_ROOT, { recursive: true });
-  fs.writeFileSync(REPUTATION_FILE, JSON.stringify(scores, null, 2));
+  try {
+    fs.mkdirSync(DATA_ROOT, { recursive: true });
+    fs.writeFileSync(REPUTATION_FILE, JSON.stringify(scores, null, 2));
+  } catch {
+    // Keep the in-memory scores if the host filesystem cannot persist them.
+  }
 }
 
 export const reputationStore = {
