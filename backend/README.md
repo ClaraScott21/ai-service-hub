@@ -30,7 +30,7 @@ GET  /preview/:taskId/*
 
 All four use the Agent Demo wallet `0x6c6e5D82892b46382D24bca272da895Acd59dd76`.
 
-`POST /api/tasks/plan` calls the configured Claude or Grok API. If neither key is set, the route returns `503 LLM_NOT_CONFIGURED`. It does not invent a plan.
+`POST /api/tasks/plan` calls the configured Claude, Grok, or Gemini API. If no provider key is set, the route returns `503 LLM_NOT_CONFIGURED`. It does not invent a plan.
 
 `POST /api/tasks/:id/confirm-funded` reads the Arbitrum Sepolia receipt and escrow `getTask`. It does not trust the client body alone. After verification it starts the agent pipeline asynchronously.
 
@@ -74,13 +74,15 @@ Escrow ABI and address must be present in `/shared/abi/AgentTrustEscrow.json` af
 
 Copy `.env.example` to `.env`. Required for a live demo:
 
-- `CLAUDE_API_KEY` or `GROK_API_KEY`
+- `CLAUDE_API_KEY`, `GROK_API_KEY`, or `GEMINI_API_KEY`
 - `ARBITRUM_SEPOLIA_RPC_URL`
 - `PINATA_JWT` for dispute evidence pinning
 - `/shared/abi/AgentTrustEscrow.json` after deploy
 
 Optional:
 
+- `LLM_PROVIDER=claude`, `LLM_PROVIDER=grok`, or `LLM_PROVIDER=gemini`. If omitted, the backend auto-detects from the first configured key in that order.
+- `CLAUDE_MODEL`, `GROK_MODEL`, or `GEMINI_MODEL=gemini-2.5-flash`
 - `AGENT_PRIVATE_KEY` — backend-only `submitWork` after Testing Agent verification. Never expose this to an LLM.
 
 ## AI assistant checklist
