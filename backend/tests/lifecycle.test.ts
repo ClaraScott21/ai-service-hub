@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { CLIENT, ESCROW, TX, installMocks, startTestServer, waitForStatus } from "./helpers";
+import { CLIENT, ESCROW, TX, installMocks, signedPlanBody, startTestServer, waitForStatus } from "./helpers";
 
 describe("task lifecycle endpoints", () => {
   let server: Awaited<ReturnType<typeof startTestServer>>;
@@ -29,12 +29,12 @@ describe("task lifecycle endpoints", () => {
   it("plans, verifies funding, runs agents, then approve/dispute/ruling", async () => {
     const planned = await server.request("/api/tasks/plan", {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build me an online shoe store with product listings, a shopping cart, and checkout.",
         budgetUsdc: "10000000",
         acceptanceCriteria: "Working cart and checkout.",
-      }),
+      }))
     });
     assert.equal(planned.status, 201);
     const taskId = planned.body.task.id as string;
@@ -64,7 +64,8 @@ describe("task lifecycle endpoints", () => {
       )
     );
 
-    const preview = await fetch(`${server.baseUrl}/preview/${taskId}/`);
+    const previewToken = planned.headers.get("x-task-access-token");
+    const preview = await fetch(`${server.baseUrl}/preview/${taskId}/${previewToken}/`);
     assert.equal(preview.status, 200);
 
     const approved = await server.request(`/api/tasks/${taskId}/approve`, {
@@ -100,12 +101,12 @@ describe("task lifecycle endpoints", () => {
 
     const planned = await server.request("/api/tasks/plan", {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build a shoe store",
         budgetUsdc: "10000000",
         acceptanceCriteria: "Working cart and checkout.",
-      }),
+      }))
     });
     const taskId = planned.body.task.id as string;
     await server.request(`/api/tasks/${taskId}/confirm-funded`, {
@@ -154,12 +155,12 @@ describe("task lifecycle endpoints", () => {
 
     const planned = await server.request("/api/tasks/plan", {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build a shoe store",
         budgetUsdc: "10000000",
         acceptanceCriteria: "Working cart and checkout.",
-      }),
+      }))
     });
     const result = await server.request(`/api/tasks/${planned.body.task.id}/confirm-funded`, {
       method: "POST",

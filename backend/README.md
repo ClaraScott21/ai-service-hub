@@ -195,7 +195,7 @@ The webhook must return JSON:
 
 `summary` or `deliverable.summary` is required. `files` is optional. Each file `path` must be relative and stay inside `backend/generated/<taskId>/`. Absolute paths and `..` are rejected.
 
-If the webhook times out, returns a non-2xx status, returns invalid JSON, or fails validation, the backend marks that subtask `failed` and records the real error in an `AgentMessage`. It does not invent a deliverable. The default timeout is 15 seconds and can be changed with `EXTERNAL_AGENT_TIMEOUT_MS`.
+If the webhook times out, returns a non-2xx status, returns invalid JSON, or fails validation, the backend marks that subtask `failed` and records the real error in an `AgentMessage`. It does not invent a deliverable. The default timeout is 120 seconds and can be changed with `EXTERNAL_AGENT_TIMEOUT_MS`.
 
 ## Environment
 
@@ -214,7 +214,7 @@ Optional:
 - `PLAN_RATE_LIMIT_MAX` / `PLAN_RATE_LIMIT_WINDOW_MS` — per-IP limit for `POST /api/tasks/plan` (defaults: 20 requests / 60s).
 - `AGENT_REGISTER_RATE_LIMIT_MAX` / `AGENT_REGISTER_RATE_LIMIT_WINDOW_MS` — per-IP limit for `POST /api/agents` (defaults: 10 requests / 60s).
 - `MAX_DEVELOPER_AGENTS` — maximum registered developer agents (default: 50).
-- `EXTERNAL_AGENT_TIMEOUT_MS` — timeout for registered developer-agent webhook calls (default: 15000).
+- `EXTERNAL_AGENT_TIMEOUT_MS` — timeout for registered developer-agent webhook calls (default: 120000).
 - `DATABASE_URL` — Postgres URL. When set, registered developer agents survive restarts and redeploys.
 
 ## AI assistant checklist

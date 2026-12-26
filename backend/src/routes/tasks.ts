@@ -12,11 +12,13 @@ import {
 import { CHAIN_CONFIG } from "../../../shared/types";
 import { runAgentPipeline } from "../agents/pipeline";
 import { asyncHandler, HttpError } from "../errors";
-import { planRateLimit } from "../middleware/planRateLimit";
+import { confirmFundedRateLimit, planRateLimit } from "../middleware/planRateLimit";
 import { parsePlanRequest, planTask } from "../orchestrator";
+import { verifyClientPlanSignature } from "../services/clientAuth";
 import { chainVerifier } from "../services/chain";
 import { pinataClient } from "../services/pinata";
 import { flushPersistence } from "../persist";
+import { issueTaskAccessToken, requireTaskAccess } from "../taskAccess";
 import { markTaskReleased, syncTaskFromChain } from "../services/sync";
 import { reputationStore } from "../store/reputation";
 import { taskStore } from "../store/memory";
@@ -53,16 +55,27 @@ tasksRouter.post(
   planRateLimit,
   asyncHandler(async (req, res) => {
     const request = parsePlanRequest(req.body);
+    const body = req.body as Record<string, unknown>;
+    await verifyClientPlanSignature({
+      clientWallet: request.clientWallet,
+      signature: body.signature,
+      timestamp: body.timestamp,
+    });
     const task = await planTask(request);
+    const accessToken = issueTaskAccessToken(task.id);
+    await flushPersistence();
+    res.setHeader("X-Task-Access-Token", accessToken);
     res.status(201).json({ task });
   })
 );
 
 tasksRouter.post(
   "/tasks/:id/confirm-funded",
+  confirmFundedRateLimit,
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
     const task = getTaskOrThrow(taskId);
+    requireTaskAccess(req, taskId);
 
     const body = req.body as Partial<ConfirmFundedRequest>;
     const payload: ConfirmFundedRequest = {
@@ -112,6 +125,7 @@ tasksRouter.post(
       clientWallet: task.clientWallet,
       quotedPriceUsdc: task.quotedPriceUsdc || task.budgetUsdc,
       acceptanceCriteriaHash: task.acceptanceCriteriaHash,
+      taskId,
     });
 
     const funded = taskStore.set({
@@ -140,6 +154,7 @@ tasksRouter.get(
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
     const task = getTaskOrThrow(taskId);
+    requireTaskAccess(req, taskId);
     await syncTaskFromChain(task);
     await flushPersistence();
     res.json(taskResponse(taskId));
@@ -150,6 +165,7 @@ tasksRouter.post(
   "/tasks/:id/approve",
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
+    requireTaskAccess(req, taskId);
     let task = await syncTaskFromChain(getTaskOrThrow(taskId));
     if (task.status === TaskStatus.Released) {
       res.json({ task });
@@ -193,6 +209,7 @@ tasksRouter.post(
   "/tasks/:id/dispute",
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
+    requireTaskAccess(req, taskId);
     let task = await syncTaskFromChain(getTaskOrThrow(taskId));
     if (task.status !== TaskStatus.Submitted && task.status !== TaskStatus.Approved) {
       throw new HttpError(409, "INVALID_STATUS", "Only submitted tasks can be disputed");
@@ -222,11 +239,12 @@ tasksRouter.post(
       const pinned = await pinataClient.pinJson(`agenttrust-dispute-${taskId}`, {
         taskId,
         onChainTaskId: task.onChainTaskId,
-        description: task.description,
-        acceptanceCriteria: task.acceptanceCriteria,
         acceptanceCriteriaHash: task.acceptanceCriteriaHash,
-        deliverables: task.deliverables,
-        messages: taskStore.getMessages(taskId),
+        deliverables: task.deliverables.map((item) => ({
+          type: item.type,
+          location: item.location,
+          verified: item.verified,
+        })),
         raisedBy: payload.raisedBy,
         clientEvidenceUri: payload.evidenceUri,
         disputeTxHash: payload.txHash,
@@ -264,6 +282,7 @@ tasksRouter.post(
   "/tasks/:id/ruling",
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
+    requireTaskAccess(req, taskId);
     const task = getTaskOrThrow(taskId);
     if (task.status !== TaskStatus.Disputed) {
       throw new HttpError(409, "INVALID_STATUS", "Only disputed tasks can record a ruling");

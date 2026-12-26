@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { TaskRecord } from "@shared/types";
 import { API_BASE } from "../../api/client";
 import { ErrorMessage } from "../../components/ErrorMessage";
+import { readTaskAccessToken } from "../../lib/taskAccess";
 
 function previewDeliverableOf(task: TaskRecord) {
   const verified = task.deliverables.filter((item) => item.verified && item.previewUrl);
@@ -10,10 +11,19 @@ function previewDeliverableOf(task: TaskRecord) {
 
 function previewUrlOf(task: TaskRecord): URL | null {
   const deliverable = previewDeliverableOf(task);
-  if (!deliverable?.previewUrl) return null;
+  const token = readTaskAccessToken(task.id);
+  if (!deliverable?.previewUrl || !token) return null;
   try {
     const url = new URL(deliverable.previewUrl, API_BASE || window.location.origin);
-    return /^https?:$/.test(url.protocol) ? url : null;
+    if (!/^https?:$/.test(url.protocol)) return null;
+    const marker = `/preview/${task.id}`;
+    const index = url.pathname.indexOf(marker);
+    if (index < 0) return null;
+    const rest = url.pathname.slice(index + marker.length).replace(/^\/+/, "");
+    url.pathname = `${url.pathname.slice(0, index)}${marker}/${token}/${rest}`;
+    if (!url.pathname.endsWith("/")) url.pathname += "/";
+    url.search = "";
+    return url;
   } catch {
     return null;
   }

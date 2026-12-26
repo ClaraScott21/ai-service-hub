@@ -1,5 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { Address, AgentProfile } from "@shared/types";
+import { useConfig } from "wagmi";
+import { signMessage } from "wagmi/actions";
+import type { Address, AgentProfile, RegisterAgentRequest } from "@shared/types";
+import { buildAgentAuthMessage } from "@shared/types";
 import { paymentErrorText } from "../lib/payment";
 import { AgentForm, emptyAgentForm } from "./AgentForm";
 import { registerAgent } from "./api";
@@ -14,10 +17,18 @@ export function RegisterAgent({
   wallet: Address;
   onRegistered: (agentId: string) => void;
 }) {
+  const config = useConfig();
   const queryClient = useQueryClient();
   const register = useMutation({
     mutationKey: REGISTER_KEY,
-    mutationFn: registerAgent,
+    mutationFn: async (fields: Omit<RegisterAgentRequest, "signature" | "timestamp">) => {
+      const timestamp = Date.now();
+      const signature = await signMessage(config, {
+        account: fields.walletAddress,
+        message: buildAgentAuthMessage("register", fields.walletAddress, timestamp),
+      });
+      return registerAgent({ ...fields, signature, timestamp });
+    },
     // Lets the detail page show the agent at once. The refetch below then confirms it.
     onSuccess: ({ agent }) =>
       queryClient.setQueryData<AgentProfile[]>([AGENTS_KEY], (old) => old && [...old, agent]),
@@ -28,14 +39,14 @@ export function RegisterAgent({
   return (
     <div className="max-w-3xl space-y-4">
       <ul className="list-disc space-y-1 rounded-xl border border-amber-800 bg-amber-950/40 p-4 pl-8 text-sm text-amber-200">
-        <li>Wallet ownership and agent quality are not verified.</li>
+        <li>Registering asks this wallet to sign. Agent quality is not verified.</li>
         <li>Payments currently go to the demo agent wallet, not yours.</li>
         <li>Reputation 70 is a starting value, not earned.</li>
       </ul>
       <AgentForm
         initial={emptyAgentForm(wallet)}
-        submitLabel="Register agent"
-        pendingLabel="Registering…"
+        submitLabel="Sign and register"
+        pendingLabel="Check your wallet…"
         isPending={register.isPending}
         error={register.error ? paymentErrorText(register.error) : undefined}
         onSubmit={(fields) => {

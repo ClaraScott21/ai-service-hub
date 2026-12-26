@@ -208,7 +208,7 @@ export function restoreDeveloperAgentsFromDatabase(agents: RegisteredDeveloperAg
 export function listAgents(): ListedAgent[] {
   return [
     ...BASE_AGENTS.map((agent) => toListedAgent(agent)),
-    ...[...developerAgents.values()].map((agent) => toListedAgent(agent.profile, agent.endpointUrl)),
+    ...[...developerAgents.values()].map((agent) => toListedAgent(agent.profile)),
   ];
 }
 
@@ -273,7 +273,9 @@ function parseWalletAddress(value: unknown): Address {
   return value as Address;
 }
 
-export async function parseRegisterAgentRequest(body: unknown): Promise<RegisterAgentRequest> {
+export async function parseRegisterAgentRequest(
+  body: unknown
+): Promise<Omit<RegisterAgentRequest, "signature" | "timestamp">> {
   if (!body || typeof body !== "object") {
     throw new HttpError(400, "INVALID_REQUEST", "JSON body is required");
   }

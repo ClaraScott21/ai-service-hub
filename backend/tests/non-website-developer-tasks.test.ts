@@ -5,6 +5,7 @@ import { AddressInfo } from "net";
 import path from "path";
 import { after, before, describe, it } from "node:test";
 import { TaskStatus } from "../../shared/types";
+import { issueTaskAccessToken } from "../src/taskAccess";
 import { verifyDeveloperDeliverablesOnDisk } from "../src/agents/testing";
 import { GENERATED_ROOT, getPublicBaseUrl } from "../src/config";
 import { getOrchestratorSystemPrompt } from "../src/orchestrator";
@@ -16,12 +17,14 @@ import {
   TX,
   installMocks,
   seedTask,
-  startTestServer,
+  signedRegistrationBody,
+  signedPlanBody, startTestServer,
+  testDeveloper,
   waitForStatus,
 } from "./helpers";
 import { createDispatchingLlm } from "./mock-site-llm";
 
-const DEV_WALLET = "0x6c6e5D82892b46382D24bca272da895Acd59dd76";
+const DEV_WALLET = testDeveloper.address;
 const SEO_MARKDOWN = `# Hero headline
 Feature copy for the product launch.
 `;
@@ -79,15 +82,17 @@ async function registerSeoAgent(
 ) {
   const created = await server.request("/api/agents", {
     method: "POST",
-    body: JSON.stringify({
-      name: "SEO & Copy Agent",
-      description: "Generates SEO metadata, hero headlines, and feature copy.",
-      category: "marketing",
-      capabilities: ["seo", "copywriting", "metadata"],
-      priceUsdc: "500000",
-      walletAddress: DEV_WALLET,
-      endpointUrl,
-    }),
+    body: JSON.stringify(
+      await signedRegistrationBody({
+        name: "SEO & Copy Agent",
+        description: "Generates SEO metadata, hero headlines, and feature copy.",
+        category: "marketing",
+        capabilities: ["seo", "copywriting", "metadata"],
+        priceUsdc: "500000",
+        walletAddress: DEV_WALLET,
+        endpointUrl,
+      })
+    ),
   });
   assert.equal(created.status, 201);
   return created.body.agent.id as string;
@@ -100,13 +105,13 @@ async function planAndFundSeoTask(
   setLlmClientForTests(createDispatchingLlm(seoPlan(developerId)));
   const planned = await server.request("/api/tasks/plan", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify(await signedPlanBody({
       clientWallet: CLIENT,
       description: "Generates SEO metadata, hero headlines, feature copy",
       budgetUsdc: "10000000",
       acceptanceCriteria:
         "The delivered files include SEO metadata, a hero headline, and feature copy.",
-    }),
+    }))
   });
   assert.equal(planned.status, 201);
   assert.deepEqual(planned.body.task.selectedAgents, [developerId]);
@@ -123,7 +128,7 @@ async function planAndFundSeoTask(
     body: JSON.stringify({ txHash: TX, escrowAddress: ESCROW, onChainTaskId: "1" }),
   });
   assert.equal(funded.status, 200);
-  return taskId;
+  return { taskId, token: planned.headers.get("x-task-access-token") || "" };
 }
 
 describe("non-website developer-agent tasks", () => {
@@ -171,13 +176,13 @@ describe("non-website developer-agent tasks", () => {
         setLlmClientForTests(createDispatchingLlm(seoPlan(developerId, includeTestingAgent)));
         const planned = await server.request("/api/tasks/plan", {
           method: "POST",
-          body: JSON.stringify({
+          body: JSON.stringify(await signedPlanBody({
             clientWallet: CLIENT,
             description: "Generates SEO metadata, hero headlines, feature copy",
             budgetUsdc: "10000000",
             acceptanceCriteria:
               "The delivered files include SEO metadata, a hero headline, and feature copy.",
-          }),
+          }))
         });
         assert.equal(planned.status, 201);
         assert.deepEqual(planned.body.task.selectedAgents, [developerId]);
@@ -194,12 +199,12 @@ describe("non-website developer-agent tasks", () => {
     installMocks();
     const planned = await server.request("/api/tasks/plan", {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build me an online shoe store with product listings, a shopping cart, and checkout.",
         budgetUsdc: "10000000",
         acceptanceCriteria: "Working cart and checkout.",
-      }),
+      }))
     });
     assert.equal(planned.status, 201);
     assert.equal(planned.body.task.selectedAgents.includes("testing_agent"), true);
@@ -232,7 +237,7 @@ describe("non-website developer-agent tasks", () => {
 
     try {
       const developerId = await registerSeoAgent(server, webhook.endpointUrl);
-      const taskId = await planAndFundSeoTask(server, developerId);
+      const { taskId, token } = await planAndFundSeoTask(server, developerId);
       const submitted = await waitForStatus(server.request, taskId, "submitted");
       const previewUrl = `${getPublicBaseUrl()}/preview/${taskId}/`;
 
@@ -266,7 +271,7 @@ describe("non-website developer-agent tasks", () => {
 
       assert.equal(fs.existsSync(path.join(GENERATED_ROOT, taskId, "test-report.json")), false);
 
-      const preview = await fetch(`${server.baseUrl}/preview/${taskId}/`);
+      const preview = await fetch(`${server.baseUrl}/preview/${taskId}/${token}/`);
       const html = await preview.text();
       assert.equal(preview.status, 200);
       assert.match(preview.headers.get("content-type") || "", /text\/html/);
@@ -301,7 +306,7 @@ describe("non-website developer-agent tasks", () => {
 
     try {
       const developerId = await registerSeoAgent(server, emptyWebhook.endpointUrl);
-      const taskId = await planAndFundSeoTask(server, developerId);
+      const { taskId } = await planAndFundSeoTask(server, developerId);
       const failed = await waitForStatus(server.request, taskId, "failed");
       assert.equal(failed.status, "failed");
       assert.equal(failed.selectedAgents.includes("testing_agent"), false);
@@ -342,7 +347,7 @@ describe("non-website developer-agent tasks", () => {
 
     try {
       const developerId = await registerSeoAgent(server, invalidWebhook.endpointUrl);
-      const taskId = await planAndFundSeoTask(server, developerId);
+      const { taskId } = await planAndFundSeoTask(server, developerId);
       const failed = await waitForStatus(server.request, taskId, "failed");
       assert.equal(failed.status, "failed");
       const live = await server.request(`/api/tasks/${taskId}`);
@@ -369,8 +374,9 @@ describe("non-website developer-agent tasks", () => {
     });
     writeTaskFile(taskId, "marketing-copy.md", `${SEO_MARKDOWN}<script>alert("xss")</script>\n`);
     writeTaskFile(taskId, "seo-copy.json", SEO_JSON);
+    const token = issueTaskAccessToken(taskId);
 
-    const preview = await fetch(`${server.baseUrl}/preview/${taskId}/`);
+    const preview = await fetch(`${server.baseUrl}/preview/${taskId}/${token}/`);
     const html = await preview.text();
     assert.equal(preview.status, 200);
     assert.match(preview.headers.get("content-type") || "", /text\/html/);
@@ -380,7 +386,7 @@ describe("non-website developer-agent tasks", () => {
     assert.match(html, /&lt;script&gt;alert\(&quot;xss&quot;\)&lt;\/script&gt;/);
     assert.equal(html.includes('<script>alert("xss")</script>'), false);
 
-    const markdown = await fetch(`${server.baseUrl}/preview/${taskId}/marketing-copy.md`);
+    const markdown = await fetch(`${server.baseUrl}/preview/${taskId}/${token}/marketing-copy.md`);
     assert.equal(markdown.status, 200);
     assert.match(markdown.headers.get("content-type") || "", /text\/plain/);
     assert.match(await markdown.text(), /Hero headline/);

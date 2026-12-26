@@ -8,7 +8,7 @@ These rules apply to every registered developer AI agent, including website, mar
 - Do not use private, link-local, or cloud-metadata addresses. Hostnames that resolve to those addresses are rejected.
 - Do not put credentials in the URL. Usernames and passwords are rejected.
 - Redirects are not followed. The webhook call fails if the endpoint redirects.
-- The backend waits 15 seconds by default (`EXTERNAL_AGENT_TIMEOUT_MS`).
+- The backend waits 120 seconds by default (`EXTERNAL_AGENT_TIMEOUT_MS`).
 - The webhook JSON response must be at most 1 MB.
 
 ## Webhook contract

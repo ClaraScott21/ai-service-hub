@@ -12,6 +12,14 @@ export function requireString(value: unknown, field: string): string {
   return value.trim();
 }
 
+export function requireBoundedString(value: unknown, field: string, maxLength: number): string {
+  const text = requireString(value, field);
+  if (text.length > maxLength) {
+    throw new HttpError(400, "INVALID_REQUEST", `${field} must be at most ${maxLength} characters`);
+  }
+  return text;
+}
+
 export function requireAddress(value: unknown, field: string): Address {
   const text = requireString(value, field);
   if (!ADDRESS_RE.test(text)) {

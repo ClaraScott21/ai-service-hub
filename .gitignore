@@ -25,6 +25,7 @@ dist/
 build/
 frontend/dist/
 backend/dist/
+public/
 *.tsbuildinfo
 
 # Logs

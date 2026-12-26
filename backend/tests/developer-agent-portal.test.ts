@@ -19,7 +19,9 @@ import {
   TX,
   installMocks,
   seedTask,
-  startTestServer,
+  signAgentAuth,
+  signedRegistrationBody,
+  signedPlanBody, startTestServer,
 } from "./helpers";
 import { createDispatchingLlm } from "./mock-site-llm";
 import { setLlmClientForTests } from "../src/services/llm";
@@ -80,7 +82,7 @@ describe("developer portal agent jobs, edit, and delete", () => {
     installMocks();
     const created = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody()),
+      body: JSON.stringify(await signedRegistrationBody(registrationBody())),
     });
     assert.equal(created.status, 201);
     const developerId = created.body.agent.id as string;
@@ -103,18 +105,26 @@ describe("developer portal agent jobs, edit, and delete", () => {
 
     const planned = await server.request("/api/tasks/plan", {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build a shoe store",
         budgetUsdc: "10000000",
         acceptanceCriteria: "Working cart and checkout.",
-      }),
+      })),
     });
     assert.equal(planned.status, 201);
     const fundedTaskId = planned.body.task.id as string;
     assert.equal(planned.body.task.status, "awaiting_funding");
 
-    const beforeFund = await server.request(`/api/agents/${developerId}/jobs`);
+    const unsignedJobs = await server.request(`/api/agents/${developerId}/jobs`);
+    assert.equal(unsignedJobs.status, 401);
+
+    const viewAuth = await signAgentAuth("view", developerId);
+    const jobHeaders = {
+      "x-agent-signature": viewAuth.signature,
+      "x-agent-timestamp": String(viewAuth.timestamp),
+    };
+    const beforeFund = await server.request(`/api/agents/${developerId}/jobs`, { headers: jobHeaders });
     assert.equal(beforeFund.status, 200);
     assert.deepEqual(beforeFund.body.jobs, []);
 
@@ -139,7 +149,7 @@ describe("developer portal agent jobs, edit, and delete", () => {
       ],
     });
 
-    const jobs = await server.request(`/api/agents/${developerId}/jobs`);
+    const jobs = await server.request(`/api/agents/${developerId}/jobs`, { headers: jobHeaders });
     assert.equal(jobs.status, 200);
     assert.equal(jobs.body.jobs.length, 1);
     assert.equal(jobs.body.jobs[0].taskId, fundedTaskId);
@@ -149,10 +159,15 @@ describe("developer portal agent jobs, edit, and delete", () => {
     assert.ok(jobs.body.jobs[0].createdAt);
 
     const builtinJobs = await server.request("/api/agents/frontend_agent/jobs");
-    assert.equal(builtinJobs.status, 200);
-    assert.equal(builtinJobs.body.jobs.length, 1);
-    assert.equal(builtinJobs.body.jobs[0].onChainTaskId, "7");
-    assert.equal(builtinJobs.body.jobs[0].priceUsdc, "2000000");
+    assert.equal(builtinJobs.status, 401);
+
+    const listed = await server.request("/api/agents");
+    const registered = listed.body.agents.find((agent: { id: string }) => agent.id === developerId);
+    assert.equal(registered.endpointUrl, undefined);
+
+    const privateAgent = await server.request(`/api/agents/${developerId}`, { headers: jobHeaders });
+    assert.equal(privateAgent.status, 200);
+    assert.equal(privateAgent.body.agent.endpointUrl, ENDPOINT);
 
     const missing = await server.request("/api/agents/dev_missing_agent/jobs");
     assert.equal(missing.status, 404);
@@ -163,7 +178,7 @@ describe("developer portal agent jobs, edit, and delete", () => {
     installMocks();
     const created = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody()),
+      body: JSON.stringify(await signedRegistrationBody(registrationBody())),
     });
     const agentId = created.body.agent.id as string;
     const auth = await signAuth("update", agentId);
@@ -193,7 +208,7 @@ describe("developer portal agent jobs, edit, and delete", () => {
     installMocks();
     const created = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody()),
+      body: JSON.stringify(await signedRegistrationBody(registrationBody())),
     });
     const agentId = created.body.agent.id as string;
 
@@ -233,7 +248,7 @@ describe("developer portal agent jobs, edit, and delete", () => {
     installMocks();
     const created = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody()),
+      body: JSON.stringify(await signedRegistrationBody(registrationBody())),
     });
     const agentId = created.body.agent.id as string;
 
@@ -275,7 +290,7 @@ describe("developer portal agent jobs, edit, and delete", () => {
     installMocks();
     const created = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody({ name: "Delete Me Agent" })),
+      body: JSON.stringify(await signedRegistrationBody(registrationBody({ name: "Delete Me Agent" }))),
     });
     const agentId = created.body.agent.id as string;
     const auth = await signAuth("delete", agentId);
@@ -307,7 +322,7 @@ describe("developer portal agent jobs, edit, and delete", () => {
     installMocks();
     const created = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody({ name: "Keep Me Agent" })),
+      body: JSON.stringify(await signedRegistrationBody(registrationBody({ name: "Keep Me Agent" }))),
     });
     const agentId = created.body.agent.id as string;
 
@@ -375,7 +390,7 @@ describe("developer portal Postgres persistence for edit and delete", () => {
 
     const created = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody({ name: "Portal Persist Agent" })),
+      body: JSON.stringify(await signedRegistrationBody(registrationBody({ name: "Portal Persist Agent" }))),
     });
     assert.equal(created.status, 201);
     const agentId = created.body.agent.id as string;

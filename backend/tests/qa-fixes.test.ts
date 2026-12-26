@@ -10,7 +10,7 @@ import {
   ESCROW,
   TX,
   installMocks,
-  startTestServer,
+  signedPlanBody, startTestServer,
   waitForStatus,
 } from "./helpers";
 
@@ -38,15 +38,18 @@ function fundedTask(overrides: Partial<OnChainTask> = {}): OnChainTask {
 async function planTask(server: Awaited<ReturnType<typeof startTestServer>>) {
   const planned = await server.request("/api/tasks/plan", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify(await signedPlanBody({
       clientWallet: CLIENT,
       description: "Build a shoe store",
       budgetUsdc: "10000000",
       acceptanceCriteria: "Working cart and checkout.",
-    }),
+    }))
   });
   assert.equal(planned.status, 201);
-  return planned.body.task.id as string;
+  return {
+    taskId: planned.body.task.id as string,
+    token: planned.headers.get("x-task-access-token") || "",
+  };
 }
 
 async function waitForVerifiedRunning(
@@ -95,7 +98,7 @@ describe("QA fixes", () => {
       },
     });
 
-    const taskId = await planTask(server);
+    const { taskId, token } = await planTask(server);
     const funded = await server.request(`/api/tasks/${taskId}/confirm-funded`, {
       method: "POST",
       body: JSON.stringify({ txHash: TX, escrowAddress: ESCROW, onChainTaskId: "1" }),
@@ -111,7 +114,7 @@ describe("QA fixes", () => {
       /submitWork has not landed yet/
     );
 
-    const preview = await fetch(`${server.baseUrl}/preview/${taskId}/`);
+    const preview = await fetch(`${server.baseUrl}/preview/${taskId}/${token}/`);
     assert.equal(preview.status, 200);
 
     const approve = await server.request(`/api/tasks/${taskId}/approve`, {
@@ -135,7 +138,7 @@ describe("QA fixes", () => {
       },
     });
 
-    const taskId = await planTask(server);
+    const taskId = (await planTask(server)).taskId;
     await server.request(`/api/tasks/${taskId}/confirm-funded`, {
       method: "POST",
       body: JSON.stringify({ txHash: TX, escrowAddress: ESCROW, onChainTaskId: "1" }),
@@ -156,8 +159,8 @@ describe("QA fixes", () => {
 
   it("rejects reused funding txHash and onChainTaskId, and allows same-task retry", async () => {
     installMocks();
-    const firstId = await planTask(server);
-    const secondId = await planTask(server);
+    const firstId = (await planTask(server)).taskId;
+    const secondId = (await planTask(server)).taskId;
 
     const first = await server.request(`/api/tasks/${firstId}/confirm-funded`, {
       method: "POST",
@@ -201,7 +204,7 @@ describe("QA fixes", () => {
       },
     });
 
-    const taskId = await planTask(server);
+    const taskId = (await planTask(server)).taskId;
     await server.request(`/api/tasks/${taskId}/confirm-funded`, {
       method: "POST",
       body: JSON.stringify({ txHash: TX, escrowAddress: ESCROW, onChainTaskId: "1" }),
@@ -234,7 +237,7 @@ describe("QA fixes", () => {
       },
     });
 
-    const taskId = await planTask(server);
+    const taskId = (await planTask(server)).taskId;
     await server.request(`/api/tasks/${taskId}/confirm-funded`, {
       method: "POST",
       body: JSON.stringify({ txHash: TX, escrowAddress: ESCROW, onChainTaskId: "1" }),
@@ -274,7 +277,7 @@ describe("QA fixes", () => {
       },
     });
 
-    const taskId = await planTask(server);
+    const taskId = (await planTask(server)).taskId;
     await server.request(`/api/tasks/${taskId}/confirm-funded`, {
       method: "POST",
       body: JSON.stringify({ txHash: TX, escrowAddress: ESCROW, onChainTaskId: "1" }),
@@ -302,12 +305,12 @@ describe("QA fixes", () => {
 
     const payload = {
       method: "POST",
-      body: JSON.stringify({
+      body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build a shoe store",
         budgetUsdc: "10000000",
         acceptanceCriteria: "Working cart and checkout.",
-      }),
+      }))
     };
 
     const first = await server.request("/api/tasks/plan", payload);

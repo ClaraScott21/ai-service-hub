@@ -18,7 +18,7 @@ import { hashAcceptanceCriteria } from "../hash";
 import { llmClient } from "../services/llm";
 import { flushPersistence } from "../persist";
 import { taskStore } from "../store/memory";
-import { requireAddress, requireString, requireUsdcAmount } from "../validation";
+import { requireAddress, requireBoundedString, requireString, requireUsdcAmount } from "../validation";
 
 interface LlmSubtask {
   assignedAgent?: unknown;
@@ -214,20 +214,23 @@ export function mergeAcceptanceCriteria(clientCriteria: string, generated: unkno
   return `${client}\n\n${numbered}`;
 }
 
-export function parsePlanRequest(body: unknown): PlanTaskRequest {
+export function parsePlanRequest(body: unknown): Omit<PlanTaskRequest, "signature" | "timestamp"> {
   if (!body || typeof body !== "object") {
     throw new HttpError(400, "INVALID_REQUEST", "JSON body is required");
   }
   const input = body as Record<string, unknown>;
   return {
     clientWallet: requireAddress(input.clientWallet, "clientWallet"),
-    description: requireString(input.description, "description"),
+    description: requireBoundedString(input.description, "description", 2000),
     budgetUsdc: requireUsdcAmount(input.budgetUsdc, "budgetUsdc"),
-    acceptanceCriteria: requireString(input.acceptanceCriteria, "acceptanceCriteria"),
+    acceptanceCriteria: requireBoundedString(input.acceptanceCriteria, "acceptanceCriteria", 4000),
   };
 }
 
-function normalizePlan(raw: unknown, request: PlanTaskRequest): {
+function normalizePlan(
+  raw: unknown,
+  request: Omit<PlanTaskRequest, "signature" | "timestamp">
+): {
   selectedAgents: string[];
   subtasks: Array<{ assignedAgent: string; description: string }>;
   acceptanceCriteria: string;
@@ -298,7 +301,9 @@ function normalizePlan(raw: unknown, request: PlanTaskRequest): {
   return { selectedAgents, subtasks, acceptanceCriteria };
 }
 
-export async function planTask(request: PlanTaskRequest): Promise<TaskRecord> {
+export async function planTask(
+  request: Omit<PlanTaskRequest, "signature" | "timestamp">
+): Promise<TaskRecord> {
   const catalog = listAgents().map((agent) => ({
     id: agent.id,
     name: agent.name,

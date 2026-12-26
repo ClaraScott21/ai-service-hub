@@ -4,18 +4,27 @@ import { getPort } from "./config";
 import { flushPersistence, loadDatabaseSnapshot, restoreGeneratedFiles } from "./persist";
 import { taskStore } from "./store/memory";
 import { reputationStore } from "./store/reputation";
+import { replaceTaskAccessHashes } from "./taskAccess";
 
 const port = getPort();
 const host = process.env.HOST || "0.0.0.0";
 
 async function main() {
-  const snapshot = await loadDatabaseSnapshot();
-  if (snapshot) {
-    taskStore.replaceAll(snapshot.tasks, snapshot.messages);
-    reputationStore.replaceAll(snapshot.scores);
-    restoreGeneratedFiles(snapshot.files);
-    restoreDeveloperAgentsFromDatabase(snapshot.developerAgents);
-    await flushPersistence();
+  try {
+    const snapshot = await loadDatabaseSnapshot();
+    if (snapshot) {
+      taskStore.replaceAll(snapshot.tasks, snapshot.messages);
+      reputationStore.replaceAll(snapshot.scores);
+      restoreGeneratedFiles(snapshot.files);
+      replaceTaskAccessHashes(snapshot.accessHashes);
+      restoreDeveloperAgentsFromDatabase(snapshot.developerAgents);
+      await flushPersistence();
+    }
+  } catch (error) {
+    console.error(
+      "AgentTrust could not load saved tasks",
+      error instanceof Error ? error.message : error
+    );
   }
   const app = createApp();
   app.listen(port, host, () => {

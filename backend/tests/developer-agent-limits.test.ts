@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { resetAgentRegisterRateLimitForTests } from "../src/middleware/agentRegisterRateLimit";
-import { installMocks, startTestServer } from "./helpers";
+import { installMocks, signedRegistrationBody, startTestServer, testDeveloper } from "./helpers";
 
-const DEV_WALLET = "0x6c6e5D82892b46382D24bca272da895Acd59dd76";
+const DEV_WALLET = testDeveloper.address;
 
 function registrationBody(overrides: Record<string, unknown> = {}) {
   return {
@@ -38,19 +38,17 @@ describe("developer agent registration limits", () => {
     installMocks();
     resetAgentRegisterRateLimitForTests();
 
-    const payload = {
+    const first = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody()),
-    };
-
-    const first = await server.request("/api/agents", payload);
+      body: JSON.stringify(await signedRegistrationBody(registrationBody())),
+    });
     const second = await server.request("/api/agents", {
-      ...payload,
-      body: JSON.stringify(registrationBody({ name: "Copy Agent Two" })),
+      method: "POST",
+      body: JSON.stringify(await signedRegistrationBody(registrationBody({ name: "Copy Agent Two" }))),
     });
     const third = await server.request("/api/agents", {
-      ...payload,
-      body: JSON.stringify(registrationBody({ name: "Copy Agent Three" })),
+      method: "POST",
+      body: JSON.stringify(await signedRegistrationBody(registrationBody({ name: "Copy Agent Three" }))),
     });
 
     if (previousMax === undefined) delete process.env.AGENT_REGISTER_RATE_LIMIT_MAX;
@@ -73,11 +71,11 @@ describe("developer agent registration limits", () => {
 
     const first = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody()),
+      body: JSON.stringify(await signedRegistrationBody(registrationBody())),
     });
     const second = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody({ name: "Second Agent" })),
+      body: JSON.stringify(await signedRegistrationBody(registrationBody({ name: "Second Agent" }))),
     });
 
     if (previousMax === undefined) delete process.env.MAX_DEVELOPER_AGENTS;

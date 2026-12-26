@@ -2,11 +2,23 @@ import dotenv from "dotenv";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { fileURLToPath } from "url";
 import { CHAIN_CONFIG } from "../../shared/types";
 
-dotenv.config({ path: path.resolve(__dirname, "../.env") });
+function findBackendRoot(): string {
+  const cwd = process.cwd();
+  if (fs.existsSync(path.join(cwd, "backend", "src"))) return path.join(cwd, "backend");
+  if (fs.existsSync(path.join(cwd, "src"))) return cwd;
+  try {
+    return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  } catch {
+    return path.join(cwd, "backend");
+  }
+}
 
-export const BACKEND_ROOT = path.resolve(__dirname, "..");
+export const BACKEND_ROOT = findBackendRoot();
+
+dotenv.config({ path: path.resolve(BACKEND_ROOT, ".env") });
 
 function resolveWritableRoot(preferred: string, tmpName: string): string {
   try {
@@ -44,8 +56,11 @@ export function getPort(): number {
   return Number(process.env.PORT || 3001);
 }
 
-export function getFrontendOrigin(): string {
-  return process.env.FRONTEND_ORIGIN || "http://localhost:5173";
+export function getFrontendOrigin(): string | false {
+  const configured = process.env.FRONTEND_ORIGIN?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "production") return false;
+  return "http://localhost:5173";
 }
 
 export function getPublicBaseUrl(): string {
@@ -115,7 +130,17 @@ export function getAgentPrivateKey(): `0x${string}` | undefined {
 
 export function getPlanRateLimitMax(): number {
   const parsed = Number(process.env.PLAN_RATE_LIMIT_MAX);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 20;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 8;
+}
+
+export function getPlanRateLimitGlobalMax(): number {
+  const parsed = Number(process.env.PLAN_RATE_LIMIT_GLOBAL_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 30;
+}
+
+export function getConfirmFundedRateLimitMax(): number {
+  const parsed = Number(process.env.CONFIRM_FUNDED_RATE_LIMIT_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 10;
 }
 
 export function getPlanRateLimitWindowMs(): number {
@@ -123,9 +148,14 @@ export function getPlanRateLimitWindowMs(): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 60_000;
 }
 
+export function getPlanRateLimitDailyMax(): number {
+  const parsed = Number(process.env.PLAN_RATE_LIMIT_DAILY_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 200;
+}
+
 export function getExternalAgentTimeoutMs(): number {
   const parsed = Number(process.env.EXTERNAL_AGENT_TIMEOUT_MS);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 15_000;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 120_000;
 }
 
 export function getAgentRegisterRateLimitMax(): number {

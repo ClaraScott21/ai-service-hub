@@ -40,6 +40,19 @@ export function persistTasksSnapshot(
   });
 }
 
+export function persistTaskAccessSnapshot(hashes: Record<string, string>): void {
+  enqueue(async () => {
+    for (const [taskId, tokenHash] of Object.entries(hashes)) {
+      await sql(
+        `insert into task_access (task_id, token_hash)
+         values ($1, $2)
+         on conflict (task_id) do update set token_hash = excluded.token_hash`,
+        [taskId, tokenHash],
+      );
+    }
+  });
+}
+
 export function persistReputationSnapshot(scores: Record<string, number>): void {
   enqueue(async () => {
     for (const [agentId, score] of Object.entries(scores)) {
@@ -99,6 +112,7 @@ export interface DatabaseSnapshot {
   messages: Record<string, AgentMessage[]>;
   scores: Record<string, number>;
   files: Array<{ taskId: string; path: string; content: Buffer }>;
+  accessHashes: Record<string, string>;
   developerAgents: PersistedDeveloperAgent[];
 }
 
@@ -113,9 +127,22 @@ export async function loadDatabaseSnapshot(): Promise<DatabaseSnapshot | null> {
   const files = await sql<{ task_id: string; path: string; content: Buffer | Uint8Array }>(
     "select task_id, path, content from deliverable_files",
   );
-  const developerAgents = await sql<{ record: PersistedDeveloperAgent }>(
-    "select record from developer_agents",
-  );
+  let access: Array<{ task_id: string; token_hash: string }> = [];
+  try {
+    access = await sql<{ task_id: string; token_hash: string }>(
+      "select task_id, token_hash from task_access",
+    );
+  } catch {
+    access = [];
+  }
+  let developerAgents: Array<{ record: PersistedDeveloperAgent }> = [];
+  try {
+    developerAgents = await sql<{ record: PersistedDeveloperAgent }>(
+      "select record from developer_agents",
+    );
+  } catch {
+    developerAgents = [];
+  }
 
   return {
     tasks: tasks.map((row) => row.record),
@@ -126,6 +153,7 @@ export async function loadDatabaseSnapshot(): Promise<DatabaseSnapshot | null> {
       path: row.path,
       content: Buffer.isBuffer(row.content) ? row.content : Buffer.from(row.content),
     })),
+    accessHashes: Object.fromEntries(access.map((row) => [row.task_id, row.token_hash])),
     developerAgents: developerAgents
       .map((row) => row.record)
       .filter((record) => record?.profile?.id && typeof record.endpointUrl === "string"),

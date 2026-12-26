@@ -12,12 +12,17 @@ import type {
 } from "@shared/types";
 import { API_BASE, ApiRequestError, api } from "../api/client";
 
-async function request<T>(method: string, path: string, payload?: unknown): Promise<T> {
+async function request<T>(
+  method: string,
+  path: string,
+  payload?: unknown,
+  headers?: Record<string, string>
+): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
       method,
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(headers || {}) },
       body: payload === undefined ? undefined : JSON.stringify(payload),
     });
   } catch {
@@ -53,7 +58,27 @@ export const updateAgent = (id: string, payload: UpdateAgentRequest) =>
 export const deleteAgent = (id: string, payload: DeleteAgentRequest) =>
   request<DeleteAgentResponse>("DELETE", agentPath(id), payload);
 
-/** Funded jobs for one agent. Only jobs that this backend knows. */
-export async function listAgentJobs(id: string): Promise<AgentJobSummary[]> {
-  return (await request<ListAgentJobsResponse>("GET", `${agentPath(id)}/jobs`)).jobs;
+export interface AgentAuthHeaders {
+  signature: string;
+  timestamp: number;
+}
+
+function agentAuthHeaders(auth: AgentAuthHeaders): Record<string, string> {
+  return {
+    "x-agent-signature": auth.signature,
+    "x-agent-timestamp": String(auth.timestamp),
+  };
+}
+
+/** Private webhook URL for one agent. Requires the owner's wallet signature. */
+export async function getPrivateAgent(id: string, auth: AgentAuthHeaders): Promise<AgentProfile> {
+  return (await request<{ agent: AgentProfile }>("GET", agentPath(id), undefined, agentAuthHeaders(auth)))
+    .agent;
+}
+
+/** Funded jobs for one agent. Requires the owner's wallet signature. */
+export async function listAgentJobs(id: string, auth: AgentAuthHeaders): Promise<AgentJobSummary[]> {
+  return (
+    await request<ListAgentJobsResponse>("GET", `${agentPath(id)}/jobs`, undefined, agentAuthHeaders(auth))
+  ).jobs;
 }

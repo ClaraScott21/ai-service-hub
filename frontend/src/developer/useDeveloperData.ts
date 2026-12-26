@@ -1,8 +1,8 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useConfig, type Config } from "wagmi";
-import { multicall, readContract } from "wagmi/actions";
+import { multicall, readContract, signMessage } from "wagmi/actions";
 import type { Address, AgentJobSummary, AgentProfile, Hex, TaskRecord } from "@shared/types";
-import { CHAIN_CONFIG, EscrowTaskStatus } from "@shared/types";
+import { buildAgentAuthMessage, CHAIN_CONFIG, EscrowTaskStatus } from "@shared/types";
 import { api, ApiRequestError } from "../api/client";
 import { ESCROW_ABI, ESCROW_ADDRESS } from "../config/escrow";
 import {
@@ -13,7 +13,11 @@ import {
   type EscrowTask,
   type RawEscrowTask,
 } from "../lib/escrowTask";
-import { listAgentJobs, listAgents } from "./api";
+import { getPrivateAgent, listAgentJobs, listAgents, type AgentAuthHeaders } from "./api";
+
+function isDeveloperAgent(agent: AgentProfile): boolean {
+  return agent.id.startsWith("dev_");
+}
 
 export const AGENTS_KEY = "developerAgents";
 
@@ -105,7 +109,7 @@ function jobAgents(
 }
 
 /** Jobs and agents for one wallet, from the escrow and the backend. */
-export function useDeveloperData(wallet: Address, openAgentId: string) {
+export function useDeveloperData(wallet: Address, _openAgentId: string) {
   const config = useConfig();
   const tasks = useQuery({
     queryKey: ["escrowTasks"],
@@ -125,17 +129,43 @@ export function useDeveloperData(wallet: Address, openAgentId: string) {
 
   const agentList = useQuery({ queryKey: [AGENTS_KEY], queryFn: listAgents, retry: 1 });
   const listed = agentList.data ?? [];
-  const developerAgents = listed.filter((agent) => !!agent.endpointUrl);
+  const developerAgents = listed.filter(isDeveloperAgent);
   const myAgents = developerAgents.filter((agent) => sameAddress(agent.walletAddress, wallet));
   const isMine = (id: string) => myAgents.some((agent) => agent.id === id);
 
-  const askedIds = developerAgents
-    .map((agent) => agent.id)
-    .filter((id) => isMine(id) || id === openAgentId);
+  const askedIds = myAgents.map((agent) => agent.id);
+  const ownerAuth = useQuery({
+    queryKey: ["ownerAgentAuth", wallet, askedIds.join(",")],
+    enabled: askedIds.length > 0,
+    staleTime: 4 * 60 * 1000,
+    retry: false,
+    queryFn: async () => {
+      const signed: Record<string, AgentAuthHeaders> = {};
+      for (const id of askedIds) {
+        const timestamp = Date.now();
+        const signature = await signMessage(config, {
+          account: wallet,
+          message: buildAgentAuthMessage("view", id, timestamp),
+        });
+        signed[id] = { signature, timestamp };
+      }
+      return signed;
+    },
+  });
+  const privateAgents = useQueries({
+    queries: askedIds.map((id) => ({
+      queryKey: ["privateAgent", id, ownerAuth.data?.[id]?.timestamp ?? 0],
+      enabled: !!ownerAuth.data?.[id],
+      queryFn: () => getPrivateAgent(id, ownerAuth.data![id]),
+      staleTime: 60_000,
+      retry: 1,
+    })),
+  });
   const agentJobs = useQueries({
     queries: askedIds.map((id) => ({
-      queryKey: ["agentJobs", id],
-      queryFn: () => listAgentJobs(id),
+      queryKey: ["agentJobs", id, ownerAuth.data?.[id]?.timestamp ?? 0],
+      enabled: !!ownerAuth.data?.[id],
+      queryFn: () => listAgentJobs(id, ownerAuth.data![id]),
       refetchInterval: 30_000,
       retry: 1,
     })),
@@ -178,7 +208,11 @@ export function useDeveloperData(wallet: Address, openAgentId: string) {
     wallet,
     tasks,
     agentList,
-    myAgents,
+    myAgents: myAgents.map((agent) => {
+      const index = askedIds.indexOf(agent.id);
+      return privateAgents[index]?.data ?? agent;
+    }),
+    ownerAuth,
     /** The jobs request for one agent, and its jobs with the escrow's own status. */
     forAgent: (id: string) => {
       const query = agentJobs[askedIds.indexOf(id)];
@@ -191,9 +225,10 @@ export function useDeveloperData(wallet: Address, openAgentId: string) {
     jobs: allJobs.filter(
       (job) => job.isPaidToWallet || job.agents?.some((agent) => isMine(agent.id))
     ),
-    isLoadingAgentJobs: agentList.isPending || agentJobs.some((query) => query.isPending),
+    isLoadingAgentJobs:
+      agentList.isPending || ownerAuth.isPending || agentJobs.some((query) => query.isPending),
     agentJobsError:
-      agentList.error ?? agentJobs.find((query) => query.error)?.error ?? null,
+      agentList.error ?? ownerAuth.error ?? agentJobs.find((query) => query.error)?.error ?? null,
     isLoadingRecords: records.some((record) => record.isPending),
   };
 }

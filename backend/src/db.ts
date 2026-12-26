@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { BACKEND_ROOT } from "./config";
 
@@ -33,7 +33,11 @@ export async function sql<T = Record<string, unknown>>(
   }
   const url = databaseUrl();
   if (url !== "") {
-    cache.dbPool ??= new pg.Pool({ connectionString: url, max: 5 });
+    cache.dbPool ??= new pg.Pool({
+      connectionString: url,
+      max: 5,
+      ssl: url.includes("localhost") || url.includes("127.0.0.1") ? undefined : { rejectUnauthorized: true },
+    });
     return (await cache.dbPool.query(text, params)).rows as T[];
   }
   const building =
@@ -61,6 +65,7 @@ export async function closeDatabaseForTests(): Promise<void> {
 }
 
 async function startLocal(): Promise<PGlite> {
+  const { PGlite } = await import("@electric-sql/pglite");
   const dataDir =
     useTestPglite() || process.env.NODE_ENV === "production"
       ? undefined

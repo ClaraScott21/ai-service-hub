@@ -1,4 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from "react";
+import { saveTaskAccessToken } from "../../lib/taskAccess";
 
 const STORAGE_KEY = "agenttrust.currentTaskId";
 
@@ -27,7 +28,11 @@ export function CurrentTaskProvider({ children }: { children: ReactNode }) {
     setTaskIdState(next);
     try {
       if (next) localStorage.setItem(STORAGE_KEY, next);
-      else localStorage.removeItem(STORAGE_KEY);
+      else {
+        const previous = localStorage.getItem(STORAGE_KEY);
+        localStorage.removeItem(STORAGE_KEY);
+        if (previous) saveTaskAccessToken(previous, null);
+      }
     } catch {
       // Storage can be blocked. The ID still works until the page is refreshed.
     }

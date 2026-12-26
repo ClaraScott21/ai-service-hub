@@ -11,7 +11,7 @@ import { attachFrontendStatic } from "./static";
 export function createApp() {
   const app = express();
   app.set("trust proxy", 1);
-  app.use(cors({ origin: getFrontendOrigin() }));
+  app.use(cors({ origin: getFrontendOrigin(), exposedHeaders: ["X-Task-Access-Token"] }));
   app.use(express.json({ limit: "1mb" }));
 
   app.use("/api", healthRouter);

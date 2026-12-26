@@ -10,9 +10,9 @@ import {
 import { DATA_ROOT } from "../src/config";
 import { closeDatabaseForTests, sql } from "../src/db";
 import { flushPersistence, loadDatabaseSnapshot } from "../src/persist";
-import { installMocks, startTestServer } from "./helpers";
+import { installMocks, signedRegistrationBody, startTestServer, testDeveloper } from "./helpers";
 
-const DEV_WALLET = "0x6c6e5D82892b46382D24bca272da895Acd59dd76";
+const DEV_WALLET = testDeveloper.address;
 const DEVELOPER_AGENTS_FILE = path.join(DATA_ROOT, "developer-agents.json");
 
 function registrationBody(overrides: Record<string, unknown> = {}) {
@@ -44,7 +44,7 @@ describe("developer agent JSON fallback", () => {
     installMocks();
     const created = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody()),
+      body: JSON.stringify(await signedRegistrationBody(registrationBody())),
     });
     assert.equal(created.status, 201);
 
@@ -87,7 +87,7 @@ describe("developer agent Postgres persistence", () => {
 
     const created = await server.request("/api/agents", {
       method: "POST",
-      body: JSON.stringify(registrationBody()),
+      body: JSON.stringify(await signedRegistrationBody(registrationBody())),
     });
     assert.equal(created.status, 201);
     const agentId = created.body.agent.id as string;
@@ -121,7 +121,7 @@ describe("developer agent Postgres persistence", () => {
     const registered = listed.body.agents.find((agent: { id: string }) => agent.id === agentId);
     assert.ok(registered);
     assert.equal(registered.name, "Persist Agent");
-    assert.equal(registered.endpointUrl, "http://127.0.0.1:9/agent");
+    assert.equal(registered.endpointUrl, undefined);
     assert.equal(registered.reputation, 70);
   });
 });

@@ -87,6 +87,7 @@ function AgentDetail({
 }) {
   const { query, jobs, missingCount } = data.forAgent(agent.id);
   const isMine = sameAddress(agent.walletAddress, data.wallet);
+  const visibleAgent = data.myAgents.find((item) => item.id === agent.id) ?? agent;
 
   function onDeleted() {
     // The user may already be on another page.
@@ -104,7 +105,7 @@ function AgentDetail({
       />
       {isMine ? (
         <AgentActions
-          agent={agent}
+          agent={visibleAgent}
           onStart={() => onNotice(null)}
           onSaved={() => onNotice({ detail: agent.id, text: "Changes saved" })}
           onDeleted={onDeleted}
@@ -122,7 +123,9 @@ function AgentDetail({
           <dt className="text-slate-400">Agent ID</dt>
           <dd className="break-all">{agent.id}</dd>
           <dt className="text-slate-400">Endpoint</dt>
-          <dd className="break-all">{agent.endpointUrl}</dd>
+          <dd className="break-all">
+            {visibleAgent.endpointUrl || "Sign with this wallet to view the webhook URL."}
+          </dd>
           <dt className="text-slate-400">Reputation</dt>
           <dd>{agent.reputation}. New agents start at 70. That start value is not earned.</dd>
         </dl>
@@ -178,7 +181,9 @@ export function AgentsTab({ data, detail }: { data: DeveloperData; detail: strin
   }
 
   if (detail) {
-    const agent = data.agentList.data?.find((item) => item.id === detail && !!item.endpointUrl);
+    const agent =
+      data.myAgents.find((item) => item.id === detail) ??
+      data.agentList.data?.find((item) => item.id === detail && item.id.startsWith("dev_"));
     return (
       <>
         <BackLink />

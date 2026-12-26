@@ -1,4 +1,6 @@
 import dns from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import type { AgentMessage, Deliverable } from "../../../shared/types";
 import { getExternalAgentTimeoutMs } from "../config";
@@ -137,6 +139,9 @@ export async function assertSafeEndpointUrl(raw: string): Promise<URL> {
   }
 
   if (local) {
+    if ((process.env.CURSOR_APP_ID?.trim() ?? "") !== "") {
+      rejectUrl("endpointUrl must be a public https URL");
+    }
     return parsed;
   }
 
@@ -267,39 +272,104 @@ export function writeExternalAgentFiles(taskId: string, files: ExternalAgentFile
   return written;
 }
 
+async function resolvePinnedAddress(url: URL): Promise<{ address: string; family: number }> {
+  const hostname = stripBrackets(url.hostname);
+  if (net.isIP(hostname)) {
+    return { address: hostname, family: net.isIP(hostname) };
+  }
+  const addresses = await dns.lookup(hostname, { all: true, verbatim: true });
+  if (addresses.length === 0) {
+    rejectUrl("endpointUrl hostname could not be resolved");
+  }
+  for (const entry of addresses) {
+    if (!isLocalDevHost(hostname) && (isLocalDevHost(entry.address) || isBlockedIp(entry.address))) {
+      rejectUrl("endpointUrl must not resolve to a private, link-local, or metadata address");
+    }
+  }
+  const chosen = addresses[0];
+  return { address: chosen.address, family: chosen.family };
+}
+
+function postPinnedWebhook(
+  url: URL,
+  pinned: { address: string; family: number },
+  body: string,
+  timeoutMs: number
+): Promise<{ status: number; text: string }> {
+  const transport = url.protocol === "https:" ? https : http;
+  const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
+
+  return new Promise((resolve, reject) => {
+    const request = transport.request(
+      {
+        protocol: url.protocol,
+        hostname: pinned.address,
+        family: pinned.family,
+        port,
+        path: `${url.pathname}${url.search}`,
+        method: "POST",
+        servername: net.isIP(stripBrackets(url.hostname)) ? undefined : url.hostname,
+        headers: {
+          host: url.host,
+          "content-type": "application/json",
+          accept: "application/json",
+          "content-length": Buffer.byteLength(body),
+        },
+        timeout: timeoutMs,
+      },
+      (response) => {
+        const status = response.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          response.resume();
+          reject(new Error("External agent webhook redirected"));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        response.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > MAX_WEBHOOK_RESPONSE_BYTES) {
+            request.destroy();
+            reject(new Error("External agent response exceeded the size limit"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        response.on("end", () => {
+          resolve({ status, text: Buffer.concat(chunks).toString("utf8") });
+        });
+      }
+    );
+
+    request.on("timeout", () => {
+      request.destroy();
+      const error = new Error(`External agent webhook timed out after ${timeoutMs}ms`);
+      error.name = "AbortError";
+      reject(error);
+    });
+    request.on("error", reject);
+    request.end(body);
+  });
+}
+
 export async function callExternalAgentWebhook(
   endpointUrl: string,
   message: AgentMessage,
   timeoutMs = getExternalAgentTimeoutMs()
 ): Promise<unknown> {
   const safeUrl = await assertSafeEndpointUrl(endpointUrl);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const pinned = await resolvePinnedAddress(safeUrl);
+  const body = JSON.stringify(message);
 
   try {
-    const response = await fetch(safeUrl, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json",
-      },
-      body: JSON.stringify(message),
-      signal: controller.signal,
-      redirect: "error",
-    });
-
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.byteLength > MAX_WEBHOOK_RESPONSE_BYTES) {
-      throw new Error("External agent response exceeded the size limit");
-    }
-    const text = buffer.toString("utf8");
-    if (!response.ok) {
+    const response = await postPinnedWebhook(safeUrl, pinned, body, timeoutMs);
+    if (response.status < 200 || response.status >= 300) {
       throw new Error(
-        `External agent webhook returned HTTP ${response.status}${text ? `: ${text.slice(0, 300)}` : ""}`
+        `External agent webhook returned HTTP ${response.status}${response.text ? `: ${response.text.slice(0, 300)}` : ""}`
       );
     }
     try {
-      return JSON.parse(text) as unknown;
+      return JSON.parse(response.text) as unknown;
     } catch {
       throw new Error("External agent webhook returned invalid JSON");
     }
@@ -309,8 +379,6 @@ export async function callExternalAgentWebhook(
       throw new Error(`External agent webhook timed out after ${timeoutMs}ms`);
     }
     throw error instanceof Error ? error : new Error(String(error));
-  } finally {
-    clearTimeout(timer);
   }
 }
 

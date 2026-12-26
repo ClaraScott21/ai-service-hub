@@ -8,6 +8,7 @@ import { setLlmClientForTests, type LlmClient } from "../src/services/llm";
 import { setPinataClientForTests, type PinataClient } from "../src/services/pinata";
 import { resetDeveloperAgentsForTests } from "../src/agents/registry";
 import { taskStore } from "../src/store/memory";
+import { resetTaskAccessForTests } from "../src/taskAccess";
 import { reputationStore } from "../src/store/reputation";
 import {
   EscrowTaskStatus,
@@ -15,10 +16,50 @@ import {
   type Hex,
   type OnChainTask,
   type TaskRecord,
+  type AgentAuthAction,
+  buildAgentAuthMessage,
+  buildClientPlanMessage,
 } from "../../shared/types";
+import { privateKeyToAccount } from "viem/accounts";
 import { createDispatchingLlm } from "./mock-site-llm";
 
-export const CLIENT = "0xefef200D2b22968fa219B21Ae032713F4799eBD5";
+export const TEST_DEVELOPER_KEY =
+  "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" as const;
+export const testDeveloper = privateKeyToAccount(TEST_DEVELOPER_KEY);
+
+export async function signAgentAuth(
+  action: AgentAuthAction,
+  agentId: string,
+  timestamp = Date.now(),
+  account = testDeveloper
+) {
+  const message = buildAgentAuthMessage(action, agentId, timestamp);
+  const signature = await account.signMessage({ message });
+  return { signature, timestamp };
+}
+
+export async function signedRegistrationBody(
+  fields: Record<string, unknown>,
+  account = testDeveloper
+) {
+  const walletAddress = typeof fields.walletAddress === "string" ? fields.walletAddress : account.address;
+  const auth = await signAgentAuth("register", walletAddress, Date.now(), account);
+  return { ...fields, walletAddress, ...auth };
+}
+
+export const TEST_CLIENT_KEY =
+  "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d" as const;
+export const testClient = privateKeyToAccount(TEST_CLIENT_KEY);
+export const CLIENT = testClient.address;
+
+export async function signedPlanBody(fields: Record<string, unknown>) {
+  const clientWallet = typeof fields.clientWallet === "string" ? fields.clientWallet : CLIENT;
+  const timestamp = Date.now();
+  const signature = await testClient.signMessage({
+    message: buildClientPlanMessage(clientWallet, timestamp),
+  });
+  return { ...fields, clientWallet, signature, timestamp };
+}
 export const AGENT = "0x6c6e5D82892b46382D24bca272da895Acd59dd76";
 export const ESCROW = "0x1111111111111111111111111111111111111111";
 export const TX = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Hex;
@@ -45,6 +86,7 @@ export function installMocks(options?: {
   reputationStore.resetForTests();
   resetDeveloperAgentsForTests();
   resetPlanRateLimitForTests();
+  resetTaskAccessForTests();
   resetAgentRegisterRateLimitForTests();
   setLlmClientForTests(options?.llm || createDispatchingLlm(mockPlan));
   setPinataClientForTests(
@@ -142,13 +184,26 @@ export async function startTestServer() {
   const { port } = server.address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${port}`;
 
+  const accessTokens = new Map<string, string>();
+
   async function request(path: string, init?: RequestInit) {
+    const method = (init?.method || "GET").toUpperCase();
+    const taskMatch = path.match(/^\/api\/tasks\/([^/?]+)/);
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      ...((init?.headers as Record<string, string> | undefined) || {}),
+    };
+    if (taskMatch && accessTokens.has(taskMatch[1]) && !headers["x-task-access-token"]) {
+      headers["x-task-access-token"] = accessTokens.get(taskMatch[1])!;
+    }
     const response = await fetch(`${baseUrl}${path}`, {
-      headers: { "content-type": "application/json", ...(init?.headers || {}) },
       ...init,
+      headers,
     });
     const text = await response.text();
     const body = text ? JSON.parse(text) : null;
+    const issued = response.headers.get("x-task-access-token");
+    if (issued && body?.task?.id) accessTokens.set(body.task.id, issued);
     return { status: response.status, body, headers: response.headers };
   }
 

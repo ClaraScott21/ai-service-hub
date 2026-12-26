@@ -37,6 +37,13 @@ export interface CreateTaskVerificationInput {
   clientWallet: Address;
   quotedPriceUsdc: string;
   acceptanceCriteriaHash: Hex;
+  taskId: string;
+}
+
+export function metadataUriBindsTask(metadataUri: string, taskId: string): boolean {
+  const uri = metadataUri.trim();
+  if (!uri || !taskId) return false;
+  return uri.includes(`/preview/${taskId}/`) || uri.endsWith(`/preview/${taskId}`);
 }
 
 export interface ApproveVerificationInput {
@@ -348,8 +355,22 @@ const liveVerifier: ChainVerifier = {
     if (!sameId(eventTaskId, input.onChainTaskId)) {
       throw new HttpError(400, "ONCHAIN_TASK_MISMATCH", "onChainTaskId does not match TaskCreated");
     }
+    if (!metadataUriBindsTask(String(created.metadataUri || ""), input.taskId)) {
+      throw new HttpError(
+        400,
+        "METADATA_URI_MISMATCH",
+        "On-chain metadataUri does not match this planned task"
+      );
+    }
 
     const onChain = await readOnChainTask(input.escrowAddress, input.onChainTaskId);
+    if (!metadataUriBindsTask(onChain.metadataUri, input.taskId)) {
+      throw new HttpError(
+        400,
+        "METADATA_URI_MISMATCH",
+        "On-chain metadataUri does not match this planned task"
+      );
+    }
     if (!addressesEqual(onChain.client, input.clientWallet)) {
       throw new HttpError(400, "CLIENT_MISMATCH", "On-chain client does not match the planned task");
     }
