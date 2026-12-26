@@ -53,10 +53,10 @@ export interface EscrowEvent {
 // The public RPC searches at most 10 million blocks at once (about 4 weeks here).
 const SEARCH_BLOCKS = 9_900_000n;
 
-/** Escrow events for one task, so transaction links come from the blockchain. */
+/** Escrow events, oldest first, for one task or for all tasks. Transaction links use these. */
 export async function readEscrowEvents(
   config: Config,
-  onChainTaskId: string
+  onChainTaskId?: string
 ): Promise<EscrowEvent[]> {
   const client = arbitrumClient(config);
   const latest = await client.getBlockNumber({ cacheTime: 0 });
@@ -73,7 +73,11 @@ export async function readEscrowEvents(
       };
       return { name: eventName, txHash: log.transactionHash, args };
     })
-    .filter((event) => event.args.taskId === BigInt(onChainTaskId));
+    .filter((event) =>
+      onChainTaskId === undefined
+        ? event.args.taskId !== undefined
+        : event.args.taskId === BigInt(onChainTaskId)
+    );
 }
 
 /** disputedBy is only set by raiseDispute, so this is also true after the ruling. */
@@ -81,8 +85,9 @@ export function hasDispute(task: OnChainTask): boolean {
   return BigInt(task.disputedBy) !== 0n;
 }
 
+/** The Kleros testnet site needs the "#". Without it, the page is not found. */
 export function klerosCaseUrl(disputeId: string): string {
-  return `${CHAIN_CONFIG.klerosCourtUrl}/cases/${disputeId}`;
+  return `${CHAIN_CONFIG.klerosCourtUrl}/#/cases/${disputeId}`;
 }
 
 export function rulingText(ruling: number): string {

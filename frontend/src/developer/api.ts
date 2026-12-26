@@ -1,34 +1,24 @@
-import type { Address, AgentCategory, AgentProfile, ApiError } from "@shared/types";
+import type {
+  AgentJobSummary,
+  AgentProfile,
+  ApiError,
+  DeleteAgentRequest,
+  DeleteAgentResponse,
+  ListAgentJobsResponse,
+  RegisterAgentRequest,
+  RegisterAgentResponse,
+  UpdateAgentRequest,
+  UpdateAgentResponse,
+} from "@shared/types";
 import { API_BASE, ApiRequestError, api } from "../api/client";
 
-// POST /api/agents is a backend extension (see backend/README.md), so it is not in @shared/types.
-
-/** An agent from GET /api/agents. Only registered developer agents have an endpointUrl. */
-export type ListedAgent = AgentProfile & { endpointUrl?: string };
-export type DeveloperAgent = AgentProfile & { endpointUrl: string };
-
-export interface RegisterAgentRequest {
-  name: string;
-  description: string;
-  category: Exclude<AgentCategory, AgentCategory.Orchestrator>;
-  capabilities: string[];
-  /** USDC base units (6 decimals). */
-  priceUsdc: string;
-  walletAddress: Address;
-  endpointUrl: string;
-}
-
-export interface RegisterAgentResponse {
-  agent: ListedAgent;
-}
-
-export async function registerAgent(payload: RegisterAgentRequest): Promise<RegisterAgentResponse> {
+async function request<T>(method: string, path: string, payload?: unknown): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}/api/agents`, {
-      method: "POST",
+    response = await fetch(`${API_BASE}${path}`, {
+      method,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: payload === undefined ? undefined : JSON.stringify(payload),
     });
   } catch {
     throw new ApiRequestError(
@@ -36,24 +26,34 @@ export async function registerAgent(payload: RegisterAgentRequest): Promise<Regi
       "NETWORK_ERROR"
     );
   }
-  const body = (await response.json().catch(() => null)) as
-    | (Partial<RegisterAgentResponse> & Partial<ApiError>)
-    | null;
-  if (!response.ok || !body?.agent) {
+  const body = (await response.json().catch(() => null)) as T | Partial<ApiError> | null;
+  if (!response.ok || body === null) {
+    const apiError = (body ?? {}) as Partial<ApiError>;
     throw new ApiRequestError(
-      body?.error || `Request failed: ${response.status}`,
-      body?.code || "UNKNOWN",
-      body?.details
+      apiError.error || `Request failed: ${response.status}`,
+      apiError.code || "UNKNOWN",
+      apiError.details
     );
   }
-  return { agent: body.agent };
+  return body as T;
 }
 
-/** Registered developer agents that use this wallet address. */
-export async function listDeveloperAgents(wallet: Address): Promise<DeveloperAgent[]> {
-  const { agents } = await api.listAgents();
-  return (agents as ListedAgent[]).filter(
-    (agent): agent is DeveloperAgent =>
-      !!agent.endpointUrl && agent.walletAddress.toLowerCase() === wallet.toLowerCase()
-  );
+const agentPath = (id: string) => `/api/agents/${encodeURIComponent(id)}`;
+
+export async function listAgents(): Promise<AgentProfile[]> {
+  return (await api.listAgents()).agents;
+}
+
+export const registerAgent = (payload: RegisterAgentRequest) =>
+  request<RegisterAgentResponse>("POST", "/api/agents", payload);
+
+export const updateAgent = (id: string, payload: UpdateAgentRequest) =>
+  request<UpdateAgentResponse>("PATCH", agentPath(id), payload);
+
+export const deleteAgent = (id: string, payload: DeleteAgentRequest) =>
+  request<DeleteAgentResponse>("DELETE", agentPath(id), payload);
+
+/** Funded jobs for one agent. Only jobs that this backend knows. */
+export async function listAgentJobs(id: string): Promise<AgentJobSummary[]> {
+  return (await request<ListAgentJobsResponse>("GET", `${agentPath(id)}/jobs`)).jobs;
 }
