@@ -16,6 +16,7 @@ import {
 import { HttpError } from "../errors";
 import { hashAcceptanceCriteria } from "../hash";
 import { llmClient } from "../services/llm";
+import { parseDeliveryMinutes } from "../services/delivery";
 import { flushPersistence } from "../persist";
 import { taskStore } from "../store/memory";
 import { requireAddress, requireBoundedString, requireString, requireUsdcAmount } from "../validation";
@@ -224,6 +225,7 @@ export function parsePlanRequest(body: unknown): Omit<PlanTaskRequest, "signatur
     description: requireBoundedString(input.description, "description", 2000),
     budgetUsdc: requireUsdcAmount(input.budgetUsdc, "budgetUsdc"),
     acceptanceCriteria: requireBoundedString(input.acceptanceCriteria, "acceptanceCriteria", 4000),
+    deliveryMinutes: parseDeliveryMinutes(input.deliveryMinutes),
   };
 }
 
@@ -371,6 +373,7 @@ export async function planTask(
     deliverables: [],
     acceptanceCriteria: normalized.acceptanceCriteria,
     acceptanceCriteriaHash: hashAcceptanceCriteria(normalized.acceptanceCriteria),
+    deliveryMinutes: request.deliveryMinutes,
     createdAt: now,
     updatedAt: now,
   };

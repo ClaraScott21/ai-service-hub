@@ -19,6 +19,7 @@ import {
   PRIMARY_BUTTON,
   SECONDARY_BUTTON,
 } from "../../components/ui";
+import { DeadlinePicker } from "../components/DeadlinePicker";
 import { PlanSummary } from "../components/PlanSummary";
 import { useCurrentTask } from "../context/CurrentTaskContext";
 import { useAgents } from "../hooks/useAgents";
@@ -27,6 +28,7 @@ import { usePlanConfirmation } from "../hooks/usePlanConfirmation";
 import { taskQueryKey, useTask } from "../hooks/useTask";
 import { useWallet } from "../../hooks/useWallet";
 import { formatUsdcPrice, parseUsdcInput } from "../../lib/format";
+import { DEFAULT_DELIVERY_MINUTES } from "../lib/deadline";
 import { clarifyTask, type ClarifyAnswers, type ClarifyQuestion } from "../lib/clarifyApi";
 import { applyClarifications, composeClarifyAnswer } from "../lib/promptClarifier";
 
@@ -79,6 +81,7 @@ export function MarketplaceCreateTask({ onPlanConfirmed }: { onPlanConfirmed: ()
   const [selected, setSelected] = useState<string[]>([]);
   const [budget, setBudget] = useState<string | null>(null);
   const [criteria, setCriteria] = useState("");
+  const [deliveryMinutes, setDeliveryMinutes] = useState(DEFAULT_DELIVERY_MINUTES);
   const [isConfirmed, setIsConfirmed] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   /** The task that this chat planned. */
@@ -146,6 +149,7 @@ export function MarketplaceCreateTask({ onPlanConfirmed }: { onPlanConfirmed: ()
     setSelected([]);
     setBudget(null);
     setCriteria("");
+    setDeliveryMinutes(DEFAULT_DELIVERY_MINUTES);
     setIsConfirmed(false);
     setFormError(null);
     setPlannedId(null);
@@ -254,6 +258,7 @@ export function MarketplaceCreateTask({ onPlanConfirmed }: { onPlanConfirmed: ()
       description: applyClarifications(description, "", answers, questions).description,
       budgetUsdc,
       acceptanceCriteria: criteria.trim(),
+      deliveryMinutes,
     });
   }
 
@@ -541,6 +546,7 @@ export function MarketplaceCreateTask({ onPlanConfirmed }: { onPlanConfirmed: ()
                       }}
                     />
                   </div>
+                  <DeadlinePicker value={deliveryMinutes} onChange={setDeliveryMinutes} />
                   <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-700 bg-slate-950/50 p-3 text-sm text-slate-200">
                     <input
                       type="checkbox"

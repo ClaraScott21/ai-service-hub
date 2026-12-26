@@ -6,7 +6,7 @@ import type {
   RegisterAgentResponse,
   UpdateAgentResponse,
 } from "../../../shared/types";
-import { listFundedJobsForAgent } from "../agents/jobs";
+import { listFundedJobsForAgent, settleJobsForAgent } from "../agents/jobs";
 import {
   deleteDeveloperAgent,
   getAgentById,
@@ -80,6 +80,7 @@ agentsRouter.get(
   "/agents/:id/jobs",
   asyncHandler(async (req, res) => {
     await requireOwnerView(req, req.params.id);
+    await settleJobsForAgent(req.params.id);
     const body: ListAgentJobsResponse = { jobs: listFundedJobsForAgent(req.params.id) };
     res.json(body);
   })

@@ -19,6 +19,7 @@ import { chainVerifier } from "../services/chain";
 import { pinataClient } from "../services/pinata";
 import { flushPersistence } from "../persist";
 import { issueTaskAccessToken, requireTaskAccess } from "../taskAccess";
+import { scheduleDeadline, startDeadline } from "../services/delivery";
 import { markTaskReleased, syncTaskFromChain } from "../services/sync";
 import { reputationStore } from "../store/reputation";
 import { taskStore } from "../store/memory";
@@ -129,17 +130,26 @@ tasksRouter.post(
       taskId,
     });
 
+    const deliveryDeadline = await startDeadline({ ...task, escrowAddress: payload.escrowAddress });
+    // A second request for the same payment can finish while this one waits for the chain.
+    const latest = getTaskOrThrow(taskId);
+    if (sameTxHash(latest.fundTxHash, payload.txHash)) {
+      res.json({ task: latest });
+      return;
+    }
     const funded = taskStore.set({
-      ...task,
+      ...latest,
       status: TaskStatus.Funded,
       escrowAddress: payload.escrowAddress,
       onChainTaskId: payload.onChainTaskId,
       fundTxHash: payload.txHash,
+      deliveryDeadline,
     });
+    scheduleDeadline(funded);
 
     void runAgentPipeline(taskId).catch((error) => {
       const current = taskStore.get(taskId);
-      if (current && current.status !== TaskStatus.Failed) {
+      if (current && current.status !== TaskStatus.Failed && current.status !== TaskStatus.Refunded) {
         taskStore.set({ ...current, status: TaskStatus.Failed });
       }
       console.error(`Agent pipeline failed for ${taskId}:`, error instanceof Error ? error.message : error);

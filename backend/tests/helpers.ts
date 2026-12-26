@@ -197,6 +197,19 @@ export function installMocks(options?: {
       onChainStatus = EscrowTaskStatus.Submitted;
       return TX;
     },
+    // The live escrow has no refundFailedTask yet, so this is off unless a test turns it on.
+    async supportsRefund() {
+      return false;
+    },
+    async sendRefundIfConfigured() {
+      throw new Error("sendRefundIfConfigured is not mocked in this test");
+    },
+    async waitForRefund() {
+      return "success";
+    },
+    async refundTxState() {
+      return "success";
+    },
     ...options?.chain,
   };
   setChainVerifierForTests(chain);

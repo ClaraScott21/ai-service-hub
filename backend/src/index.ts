@@ -1,7 +1,9 @@
+import { TaskStatus } from "../../shared/types";
 import { restoreDeveloperAgentsFromDatabase } from "./agents/registry";
 import { createApp } from "./app";
 import { getPort, isMockLlmRequested, mockLlmBlockedReason } from "./config";
 import { flushPersistence, loadDatabaseSnapshot, restoreGeneratedFiles } from "./persist";
+import { scheduleDeadline } from "./services/delivery";
 import { taskStore } from "./store/memory";
 import { reputationStore } from "./store/reputation";
 import { replaceTaskAccessHashes } from "./taskAccess";
@@ -25,6 +27,9 @@ async function main() {
       "AgentTrust could not load saved tasks",
       error instanceof Error ? error.message : error
     );
+  }
+  for (const task of taskStore.list()) {
+    if (task.status === TaskStatus.Funded || task.status === TaskStatus.Running) scheduleDeadline(task);
   }
   const app = createApp();
   app.listen(port, host, () => {

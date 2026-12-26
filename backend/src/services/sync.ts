@@ -8,6 +8,7 @@ import {
   type TaskRecord,
 } from "../../../shared/types";
 import { chainVerifier } from "./chain";
+import { markTaskRefunded, settleDelivery } from "./delivery";
 import { reputationStore } from "../store/reputation";
 import { taskStore } from "../store/memory";
 
@@ -82,19 +83,27 @@ function markTaskRuled(
   });
 }
 
-export async function syncTaskFromChain(task: TaskRecord): Promise<TaskRecord> {
-  if (!task.escrowAddress || !task.onChainTaskId) {
-    return task;
+export async function syncTaskFromChain(loaded: TaskRecord): Promise<TaskRecord> {
+  if (!loaded.escrowAddress || !loaded.onChainTaskId) {
+    return loaded;
   }
+  // The host may not run timers, so every load checks the deadline first.
+  const task = (await settleDelivery(loaded.id)) ?? loaded;
 
   let onChain;
   try {
-    onChain = await chainVerifier.readTask(task.escrowAddress, task.onChainTaskId);
+    onChain = await chainVerifier.readTask(loaded.escrowAddress, loaded.onChainTaskId);
   } catch {
     return task;
   }
 
-  let current = task;
+  // A refund without a dispute is refundFailedTask or refundIfUndelivered, not a ruling.
+  if (onChain.status === EscrowTaskStatus.Refunded && BigInt(onChain.disputedBy) === 0n && !task.dispute) {
+    return markTaskRefunded(task);
+  }
+
+  // Read again: the pipeline can save progress while the request above waits.
+  let current = taskStore.get(task.id) ?? task;
   const submittedOnChain =
     onChain.status === EscrowTaskStatus.Submitted ||
     onChain.status === EscrowTaskStatus.Disputed ||

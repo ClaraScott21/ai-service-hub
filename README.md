@@ -72,7 +72,9 @@ rule(0) -> Refunded       (refuse to arbitrate)
 
 ### Refund functions: in the source, not deployed
 
-`refundFailedTask` (the agent reports a failure) and `refundIfUndelivered` (the client, after the delivery deadline) are in `contracts/contracts/AgentTrustEscrow.sol` and have local tests. They are **not** in the deployed escrow at `0x94cA73ac89Dd505691e2CC50E221b8f5762d3601` or in `/shared/abi/AgentTrustEscrow.json`, and the app does not use them. On the live contract, if work is never submitted, the client cannot get the USDC back with these functions. They need a new deployment first.
+`refundFailedTask` (the agent reports a failure) and `refundIfUndelivered` (the client, after the delivery deadline) are in `contracts/contracts/AgentTrustEscrow.sol` and have local tests. They are **not** in the deployed escrow at `0x94cA73ac89Dd505691e2CC50E221b8f5762d3601` or in `/shared/abi/AgentTrustEscrow.json`. On the live contract, if work is never submitted, the client cannot get the USDC back with these functions. They need a new deployment first.
+
+The app also has a delivery deadline per task (10 min, 30 min, or 1 hour) that uses `refundFailedTask`. It stays off until an escrow with that function is deployed. See `backend/README.md`.
 
 ## REST API contract
 

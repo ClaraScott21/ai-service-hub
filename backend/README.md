@@ -42,6 +42,15 @@ The pipeline writes a real custom website under `backend/generated/<taskId>/` fo
 
 `testing_agent` is only for website tasks. When a plan hires registered developer agents and does not include the built-in website agents (`frontend_agent`, `design_agent`, `backend_agent`), the pipeline does not hire Testing Agent. It requires at least one non-empty deliverable and checks syntax such as JSON and JavaScript parsing, then marks the delivered files `verified: true` with a preview URL. `GET /preview/:taskId/` still serves `index.html` when that file exists. If it does not, the preview route returns a safe HTML page of the delivered files so the client can review markdown, JSON, or text output.
 
+## Delivery deadline and refund
+
+The client picks 10, 30, or 60 minutes (`deliveryMinutes` in `POST /api/tasks/plan`, 30 by default). The time starts when the payment is confirmed, and the backend saves it as `deliveryDeadline`.
+
+- If the work is late, the backend stops the pipeline, never calls `submitWork` for that task, and calls `refundFailedTask` with `AGENT_PRIVATE_KEY`. If an agent fails, it refunds at once.
+- The deadline is checked when the task is loaded, when a developer's jobs are loaded, and just before `submitWork`. A timer helps while the server is awake, but nothing depends on it.
+- The status is `failed` until the escrow itself shows `Refunded`. `refundTxHash` only means that a refund was sent. Each load tries an unfinished refund again.
+- **Not active on the live escrow yet.** `0x94cA73ac89Dd505691e2CC50E221b8f5762d3601` has no `refundFailedTask`, so a late task there would lock its USDC forever. The backend checks the deployed code after each payment. Without that function, `deliveryDeadline` stays empty and late work is still submitted.
+
 ## Folder map
 
 - `src/index.ts` — process entry

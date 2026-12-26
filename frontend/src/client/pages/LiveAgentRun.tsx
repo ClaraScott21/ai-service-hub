@@ -1,6 +1,7 @@
 import { TaskStatus } from "@shared/types";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { Badge, CARD, Empty, Loading, Notice, PageHeader } from "../../components/ui";
+import { DeadlineStatus } from "../components/DeadlineStatus";
 import { WorkflowMap } from "../components/WorkflowMap";
 import { useCurrentTask } from "../context/CurrentTaskContext";
 import { useAgents } from "../hooks/useAgents";
@@ -50,6 +51,7 @@ export function LiveAgentRun() {
               Work has not started. Agents start after the payment is confirmed.
             </Notice>
           ) : null}
+          <DeadlineStatus task={task} />
           {isWaitingForChain ? (
             <Notice tone="info">
               The work passed the backend's tests. It is waiting for the agent wallet to submit it

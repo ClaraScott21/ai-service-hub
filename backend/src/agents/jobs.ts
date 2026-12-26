@@ -3,6 +3,8 @@ import {
   type AgentJobSummary,
 } from "../../../shared/types";
 import { HttpError } from "../errors";
+import { flushPersistence } from "../persist";
+import { settleDelivery } from "../services/delivery";
 import { taskStore } from "../store/memory";
 import { getAgentById } from "./registry";
 
@@ -19,6 +21,16 @@ function agentPriceInTask(
   const assigned = subtasks.filter((subtask) => subtask.assignedAgent === agentId);
   if (assigned.length === 0) return undefined;
   return assigned.reduce((sum, subtask) => sum + BigInt(subtask.priceUsdc), 0n).toString();
+}
+
+/** Late jobs are refunded before their status is shown. */
+export async function settleJobsForAgent(agentId: string): Promise<void> {
+  const jobs = taskStore
+    .list()
+    .filter((task) => task.deliveryDeadline && task.selectedAgents.includes(agentId));
+  // One by one, because all refunds use the same agent wallet.
+  for (const task of jobs) await settleDelivery(task.id);
+  await flushPersistence();
 }
 
 export function listFundedJobsForAgent(agentId: string): AgentJobSummary[] {

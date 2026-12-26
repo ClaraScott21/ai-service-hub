@@ -7,6 +7,13 @@ import {
 } from "../../../shared/types";
 import { getPublicBaseUrl } from "../config";
 import { chainVerifier } from "../services/chain";
+import {
+  assertDeliveryOpen,
+  DeliveryClosedError,
+  isGivenUp,
+  settleDelivery,
+  submitWorkInTime,
+} from "../services/delivery";
 import { labelTestAi } from "../services/test-ai-label";
 import { flushPersistence } from "../persist";
 import { reputationStore } from "../store/reputation";
@@ -40,17 +47,33 @@ function updateSubtask(
   };
 }
 
+/** Runs the agents. A failed or late task is refunded on-chain when the escrow supports it. */
 export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
+  try {
+    await runPipeline(taskId);
+  } finally {
+    await settleDelivery(taskId);
+    await flushPersistence();
+  }
+  return taskStore.get(taskId)!;
+}
+
+async function runPipeline(taskId: string): Promise<TaskRecord> {
   let task = taskStore.get(taskId);
   if (!task) {
     throw new Error(`Task ${taskId} not found`);
   }
 
   const selected = task.selectedAgents;
+  /** Stops the pipeline instead of overwriting a task that is late or already refunded. */
+  const save = (next: TaskRecord): TaskRecord => {
+    assertDeliveryOpen(taskId);
+    return taskStore.set(next);
+  };
   for (const agentId of selected) setAgentBusy(agentId, true);
 
   try {
-    task = taskStore.set({ ...task, status: TaskStatus.Running });
+    task = save({ ...task, status: TaskStatus.Running });
     const starterAgent =
       selected.find((agentId) => agentId !== "testing_agent") || selected[0] || "testing_agent";
     recordMessage({
@@ -65,24 +88,24 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
     });
 
     if (selected.includes("backend_agent")) {
-      task = taskStore.set(updateSubtask(task, "backend_agent", SubtaskStatus.Running));
+      task = save(updateSubtask(task, "backend_agent", SubtaskStatus.Running));
       const backendDeliverable = await runBackendAgent(taskId);
-      task = taskStore.set({
+      task = save({
         ...updateSubtask(task, "backend_agent", SubtaskStatus.Completed, backendDeliverable),
         deliverables: [...task.deliverables, backendDeliverable],
       });
     }
 
     if (selected.includes("frontend_agent")) {
-      task = taskStore.set(updateSubtask(task, "frontend_agent", SubtaskStatus.Running));
+      task = save(updateSubtask(task, "frontend_agent", SubtaskStatus.Running));
       if (selected.includes("design_agent")) {
-        task = taskStore.set(updateSubtask(task, "design_agent", SubtaskStatus.Running));
+        task = save(updateSubtask(task, "design_agent", SubtaskStatus.Running));
       }
       const frontendDeliverable = await runFrontendAgent(taskId);
       const previewUrl = `${getPublicBaseUrl()}/preview/${taskId}/`;
       frontendDeliverable.previewUrl = previewUrl;
       task = taskStore.get(taskId)!;
-      task = taskStore.set({
+      task = save({
         ...updateSubtask(
           updateSubtask(task, "frontend_agent", SubtaskStatus.Completed, frontendDeliverable),
           "design_agent",
@@ -108,6 +131,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
           await verifyExternalAgentWebhook(endpointUrl);
           markDeveloperWebhookVerified(agentId);
         } catch (error) {
+          assertDeliveryOpen(taskId);
           const summary =
             error instanceof Error ? error.message : `Registered agent ${agentId} webhook is not verified.`;
           recordMessage({
@@ -119,14 +143,14 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
             summary,
           });
           reputationStore.adjust(selected, -5);
-          return taskStore.set({
+          return save({
             ...updateSubtask(task, agentId, SubtaskStatus.Failed),
             status: TaskStatus.Failed,
           });
         }
       }
       const subtask = task.subtasks.find((item) => item.assignedAgent === agentId);
-      task = taskStore.set(updateSubtask(task, agentId, SubtaskStatus.Running));
+      task = save(updateSubtask(task, agentId, SubtaskStatus.Running));
       recordMessage({
         taskId,
         fromAgent: "orchestrator",
@@ -149,7 +173,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
           summary,
         });
         reputationStore.adjust(selected, -5);
-        return taskStore.set({
+        return save({
           ...updateSubtask(task, agentId, SubtaskStatus.Failed),
           status: TaskStatus.Failed,
         });
@@ -164,7 +188,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
           budgetUsdc: subtask?.priceUsdc || task.quotedPriceUsdc || task.budgetUsdc,
         });
         task = taskStore.get(taskId)!;
-        task = taskStore.set({
+        task = save({
           ...updateSubtask(task, agentId, SubtaskStatus.Completed, result.deliverable),
           deliverables: [...task.deliverables, result.deliverable],
         });
@@ -179,6 +203,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
           evidence: result.files.map((file) => `generated/${taskId}/${file}`),
         });
       } catch (error) {
+        assertDeliveryOpen(taskId);
         const summary =
           error instanceof Error ? error.message : `External agent ${agentId} webhook failed`;
         recordMessage({
@@ -190,7 +215,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
           summary,
         });
         reputationStore.adjust(selected, -5);
-        return taskStore.set({
+        return save({
           ...updateSubtask(taskStore.get(taskId)!, agentId, SubtaskStatus.Failed),
           status: TaskStatus.Failed,
         });
@@ -201,7 +226,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
     let verificationSummary = "Deliverables passed Testing Agent verification";
 
     if (selected.includes("testing_agent")) {
-      task = taskStore.set(updateSubtask(task, "testing_agent", SubtaskStatus.Running));
+      task = save(updateSubtask(task, "testing_agent", SubtaskStatus.Running));
       const { deliverable, report } = await runTestingAgent(taskId);
       task = taskStore.get(taskId)!;
 
@@ -216,7 +241,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
           summary,
         });
         reputationStore.adjust(selected, -5);
-        return taskStore.set({
+        return save({
           ...updateSubtask(task, "testing_agent", SubtaskStatus.Failed, deliverable),
           deliverables: [...task.deliverables, deliverable],
           status: TaskStatus.Failed,
@@ -229,7 +254,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
         previewUrl: previewUri,
       }));
 
-      task = taskStore.set({
+      task = save({
         ...updateSubtask(task, "testing_agent", SubtaskStatus.Completed, deliverable),
         deliverables: verifiedDeliverables,
         status: TaskStatus.Running,
@@ -247,7 +272,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
           summary: validation.detail,
         });
         reputationStore.adjust(selected, -5);
-        return taskStore.set({
+        return save({
           ...task,
           status: TaskStatus.Failed,
         });
@@ -259,7 +284,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
         verified: true,
         previewUrl: previewUri,
       }));
-      task = taskStore.set({
+      task = save({
         ...task,
         deliverables: verifiedDeliverables,
         status: TaskStatus.Running,
@@ -283,12 +308,13 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
 
     let submitError: string | undefined;
     try {
-      await chainVerifier.submitWorkIfConfigured({
+      await submitWorkInTime(taskId, {
         escrowAddress: task.escrowAddress,
         onChainTaskId: task.onChainTaskId,
         deliverableUri: previewUri,
       });
     } catch (error) {
+      if (error instanceof DeliveryClosedError) throw error;
       submitError = error instanceof Error ? error.message : String(error);
     }
 
@@ -307,6 +333,7 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
       onChainStatus === EscrowTaskStatus.Refunded;
 
     if (submittedOnChain) {
+      // Not save(): the work is on-chain, also when the deadline passes in this moment.
       return taskStore.set({
         ...task,
         status: TaskStatus.Submitted,
@@ -328,7 +355,11 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
     });
     return taskStore.get(taskId)!;
   } catch (error) {
+    // settleDelivery closes this task after it has checked the escrow.
+    if (error instanceof DeliveryClosedError) return taskStore.get(taskId)!;
     const current = taskStore.get(taskId);
+    // Closed by the deadline while this agent worked. Keep that status.
+    if (current?.deliveryDeadline && isGivenUp(current)) return current;
     if (current) {
       const summary = errorSummary(error);
       recordMessage({
@@ -352,6 +383,5 @@ export async function runAgentPipeline(taskId: string): Promise<TaskRecord> {
     throw error;
   } finally {
     for (const agentId of selected) setAgentBusy(agentId, false);
-    await flushPersistence();
   }
 }

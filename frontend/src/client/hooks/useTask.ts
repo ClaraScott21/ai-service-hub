@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { TaskStatus } from "@shared/types";
 import { api, ApiRequestError } from "../../api/client";
+import { isWaitingForRefund } from "../lib/deadline";
 
 const LIVE_STATUSES = [
   TaskStatus.Funded,
@@ -18,8 +19,11 @@ export function useTask(taskId: string | null) {
     queryFn: async () => (await api.getTask(taskId!)).task,
     enabled: taskId !== null,
     // The status can change without this page: agents work, and the backend follows the escrow.
+    // Loading a late or failed task also makes the backend try the refund again.
     refetchInterval: ({ state }) =>
-      state.data && LIVE_STATUSES.includes(state.data.status) ? 5_000 : false,
+      state.data && (LIVE_STATUSES.includes(state.data.status) || isWaitingForRefund(state.data))
+        ? 5_000
+        : false,
     retry: (count, error) =>
       count < 1 && !(error instanceof ApiRequestError && error.code === "TASK_NOT_FOUND"),
   });

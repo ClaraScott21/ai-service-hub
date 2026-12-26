@@ -62,6 +62,15 @@ export function ReviewPanel({
     );
   }
 
+  if (onChain.status === EscrowTaskStatus.Refunded) {
+    return (
+      <Notice tone="neutral">
+        The work was not delivered. {formatUsdcPrice(onChain.amount)} went back to the client, so
+        there is nothing to approve.
+      </Notice>
+    );
+  }
+
   if (onChain.status !== EscrowTaskStatus.Submitted || task.status !== TaskStatus.Submitted) {
     return (
       <div className="space-y-3">

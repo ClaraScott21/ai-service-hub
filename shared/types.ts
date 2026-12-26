@@ -180,6 +180,12 @@ export interface TaskRecord {
   deliverables: Deliverable[];
   acceptanceCriteria: string;
   acceptanceCriteriaHash?: Hex;
+  /** Minutes that the client gave the agents. The time starts when the payment is confirmed. */
+  deliveryMinutes?: 10 | 30 | 60;
+  /** ISO time. Missing before payment, and when the escrow has no refundFailedTask. */
+  deliveryDeadline?: string;
+  /** Sent refundFailedTask transaction. Only status "refunded" means that it succeeded. */
+  refundTxHash?: Hex;
   metadataUri?: string;
   escrowAddress?: Address;
   onChainTaskId?: string;
@@ -346,6 +352,8 @@ export interface PlanTaskRequest {
   description: string;
   budgetUsdc: string;
   acceptanceCriteria: string;
+  /** Delivery deadline in minutes. The backend uses 30 when it is missing. */
+  deliveryMinutes?: 10 | 30 | 60;
   /** EVM personal_sign hex signature of `buildClientPlanMessage(clientWallet, timestamp)`. */
   signature: Hex;
   /** Unix milliseconds included in the signed message. */

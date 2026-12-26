@@ -2,6 +2,7 @@ import type { AgentProfile, TaskRecord } from "@shared/types";
 import { useIsPaying } from "../hooks/usePayment";
 import { formatUsdcPrice } from "../../lib/format";
 import { Badge, CARD, H3, Notice, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../../components/ui";
+import { deadlineLabel, ESCROW_CAN_REFUND } from "../lib/deadline";
 import { TaskStatusBadge } from "./TaskStatusBadge";
 
 /** Shows a plan exactly as the backend returned it. */
@@ -43,6 +44,12 @@ export function PlanSummary({
         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-300">
           {task.description}
         </p>
+        {task.deliveryMinutes ? (
+          <p className="mt-2 text-sm text-slate-300">
+            Deadline: {deadlineLabel(task.deliveryMinutes)} after payment
+            {ESCROW_CAN_REFUND || task.fundTxHash ? "" : " (not active with the live contract yet)"}
+          </p>
+        ) : null}
       </div>
 
       <div>

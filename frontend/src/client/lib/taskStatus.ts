@@ -1,6 +1,7 @@
 import type { TaskRecord } from "@shared/types";
 import { SubtaskStatus, TaskStatus } from "@shared/types";
 import type { Tone } from "../../components/ui";
+import { isUndeliveredRefund, isWaitingForRefund } from "./deadline";
 
 /** Plain words for the status that the backend returned. */
 export const TASK_STATUS: Record<TaskStatus, { text: string; tone: Tone }> = {
@@ -44,6 +45,7 @@ export function stageOf(task: TaskRecord): StepId {
     case TaskStatus.Disputed:
       return "dispute";
     default:
+      if (isUndeliveredRefund(task)) return "work";
       return task.dispute ? "dispute" : "review";
   }
 }
@@ -76,6 +78,7 @@ export function stepStates(
       return { ...steps, work: "done", review: "done", dispute: "now" };
     case TaskStatus.Released:
     case TaskStatus.Refunded:
+      if (isUndeliveredRefund(task)) return { ...steps, work: "problem" };
       return {
         ...steps,
         work: "done",
@@ -127,7 +130,9 @@ export function nextStep(
       };
     case TaskStatus.Failed:
       return {
-        text: "The agents could not finish this task.",
+        text: isWaitingForRefund(task)
+          ? "The work was not delivered. The refund is not finished yet."
+          : "The agents could not finish this task.",
         step: "work",
         action: "See what failed",
         tone: "danger",
@@ -155,6 +160,14 @@ export function nextStep(
         tone: "success",
       };
     case TaskStatus.Refunded:
+      if (isUndeliveredRefund(task)) {
+        return {
+          text: "The work was not delivered, so the USDC went back to the client.",
+          step: "work",
+          action: "See the refund",
+          tone: "neutral",
+        };
+      }
       return {
         text: "This task is finished. The USDC went back to the client.",
         step: task.dispute ? "dispute" : "review",

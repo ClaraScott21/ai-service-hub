@@ -4,6 +4,9 @@ import {
   createWalletClient,
   decodeEventLog,
   http,
+  toFunctionSelector,
+  TransactionNotFoundError,
+  TransactionReceiptNotFoundError,
   type Abi,
   type Hex,
   type TransactionReceipt,
@@ -99,7 +102,19 @@ export interface ChainVerifier {
     onChainTaskId: string;
     deliverableUri: string;
   }): Promise<Hex | null>;
+  /** True when the deployed escrow, not only the source code, has refundFailedTask. */
+  supportsRefund(escrowAddress: Address): Promise<boolean>;
+  /** Sends refundFailedTask and does not wait. Null when AGENT_PRIVATE_KEY is not set. */
+  sendRefundIfConfigured(input: {
+    escrowAddress: Address;
+    onChainTaskId: string;
+  }): Promise<Hex | null>;
+  waitForRefund(txHash: Hex): Promise<TxState>;
+  refundTxState(txHash: Hex): Promise<TxState>;
 }
+
+/** "missing" means that the network does not know this transaction. */
+export type TxState = "success" | "reverted" | "pending" | "missing";
 
 let overrideVerifier: ChainVerifier | null = null;
 
@@ -367,6 +382,38 @@ export function assertRulingReceipt(input: {
   }
 }
 
+async function sendAsAgent(
+  escrowAddress: Address,
+  functionName: "submitWork" | "refundFailedTask",
+  args: readonly unknown[]
+): Promise<Hex | null> {
+  const key = getAgentPrivateKey();
+  if (!key) return null;
+
+  const account = privateKeyToAccount(key);
+  if (!addressesEqual(account.address, CHAIN_CONFIG.demoWallets.agent)) {
+    throw new HttpError(
+      500,
+      "AGENT_KEY_MISMATCH",
+      "AGENT_PRIVATE_KEY does not match the Agent Demo wallet"
+    );
+  }
+  const wallet = createWalletClient({
+    account,
+    chain: arbitrumSepolia,
+    transport: http(getRpcUrl()),
+  });
+  const fees = await submitWorkFees(publicClient());
+  return wallet.writeContract({
+    address: escrowAddress,
+    abi: loadEscrowArtifact().abi,
+    functionName,
+    args,
+    maxFeePerGas: fees.maxFeePerGas,
+    maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+  });
+}
+
 const liveVerifier: ChainVerifier = {
   async verifyCreateTask(input) {
     if (overrideVerifier) return overrideVerifier.verifyCreateTask(input);
@@ -531,38 +578,54 @@ const liveVerifier: ChainVerifier = {
 
   async submitWorkIfConfigured(input) {
     if (overrideVerifier) return overrideVerifier.submitWorkIfConfigured(input);
-    const key = getAgentPrivateKey();
-    if (!key) return null;
-
-    const artifact = loadEscrowArtifact();
-    const account = privateKeyToAccount(key);
-    if (!addressesEqual(account.address, CHAIN_CONFIG.demoWallets.agent)) {
-      throw new HttpError(
-        500,
-        "AGENT_KEY_MISMATCH",
-        "AGENT_PRIVATE_KEY does not match the Agent Demo wallet"
-      );
-    }
-
-    const wallet = createWalletClient({
-      account,
-      chain: arbitrumSepolia,
-      transport: http(getRpcUrl()),
-    });
-    const fees = await submitWorkFees(publicClient());
-    const hash = await wallet.writeContract({
-      address: input.escrowAddress,
-      abi: artifact.abi,
-      functionName: "submitWork",
-      args: [BigInt(input.onChainTaskId), input.deliverableUri],
-      maxFeePerGas: fees.maxFeePerGas,
-      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
-    });
+    const hash = await sendAsAgent(input.escrowAddress, "submitWork", [
+      BigInt(input.onChainTaskId),
+      input.deliverableUri,
+    ]);
+    if (!hash) return null;
     const receipt = await publicClient().waitForTransactionReceipt({ hash });
     if (receipt.status !== "success") {
       throw new HttpError(502, "SUBMIT_WORK_FAILED", "submitWork transaction failed");
     }
     return hash;
+  },
+
+  async supportsRefund(escrowAddress) {
+    const { abi } = loadEscrowArtifact();
+    if (!abi.some((item) => item.type === "function" && item.name === "refundFailedTask")) {
+      return false;
+    }
+    const code = await publicClient().getCode({ address: escrowAddress });
+    return !!code?.includes(toFunctionSelector("refundFailedTask(uint256)").slice(2));
+  },
+
+  sendRefundIfConfigured(input) {
+    return sendAsAgent(input.escrowAddress, "refundFailedTask", [BigInt(input.onChainTaskId)]);
+  },
+
+  async waitForRefund(txHash) {
+    try {
+      const receipt = await publicClient().waitForTransactionReceipt({ hash: txHash, timeout: 30_000 });
+      return receipt.status;
+    } catch {
+      return "pending";
+    }
+  },
+
+  async refundTxState(txHash) {
+    const client = publicClient();
+    try {
+      return (await client.getTransactionReceipt({ hash: txHash })).status;
+    } catch (error) {
+      if (!(error instanceof TransactionReceiptNotFoundError)) throw error;
+    }
+    try {
+      await client.getTransaction({ hash: txHash });
+      return "pending";
+    } catch (error) {
+      if (!(error instanceof TransactionNotFoundError)) throw error;
+      return "missing";
+    }
   },
 };
 
@@ -587,6 +650,18 @@ export const chainVerifier: ChainVerifier = {
   },
   submitWorkIfConfigured(input) {
     return (overrideVerifier || liveVerifier).submitWorkIfConfigured(input);
+  },
+  supportsRefund(escrowAddress) {
+    return (overrideVerifier || liveVerifier).supportsRefund(escrowAddress);
+  },
+  sendRefundIfConfigured(input) {
+    return (overrideVerifier || liveVerifier).sendRefundIfConfigured(input);
+  },
+  waitForRefund(txHash) {
+    return (overrideVerifier || liveVerifier).waitForRefund(txHash);
+  },
+  refundTxState(txHash) {
+    return (overrideVerifier || liveVerifier).refundTxState(txHash);
   },
 };
 
