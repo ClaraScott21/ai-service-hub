@@ -14,9 +14,12 @@ export function DeveloperLayout({
     <div className="min-h-screen">
       <header className="border-b border-slate-800 bg-slate-950/60">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div>
-            <p className="text-xs uppercase tracking-widest text-cyan-300">Klerafi</p>
-            <h1 className="text-xl font-semibold">Developer Portal</h1>
+          <div className="flex min-w-0 items-center gap-3">
+            <img src="/logo.png" alt="" width={48} height={48} className="h-12 w-12 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs uppercase tracking-widest text-cyan-300">Klerafi</p>
+              <h1 className="text-xl font-semibold">Developer Portal</h1>
+            </div>
           </div>
           <WalletControls />
         </div>
