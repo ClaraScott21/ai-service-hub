@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { Router } from "express";
-import { renderDeliverablePreviewHtml } from "../agents/deliverable-files";
+import { INTERNAL_TASK_FILES, renderDeliverablePreviewHtml } from "../agents/deliverable-files";
 import { HttpError, sendError } from "../errors";
 import { contentTypeFor, resolveSafeTaskPath, taskOutputDir } from "../paths";
 import { restoreDeliverableFile, restoreTaskDeliverableFiles } from "../persist";
@@ -39,6 +39,10 @@ async function servePreview(taskIdParam: string, relativePath: string, res: impo
     }
 
     const requested = relativePath && relativePath !== "/" ? relativePath : "index.html";
+    const requestedName = requested.replace(/\\/g, "/").split("/").filter(Boolean).pop() || "";
+    if (INTERNAL_TASK_FILES.has(requestedName) || INTERNAL_TASK_FILES.has(requested.replace(/\\/g, "/"))) {
+      throw new HttpError(404, "PREVIEW_NOT_FOUND", "Preview file not found");
+    }
     let filePath = resolveSafeTaskPath(taskId, requested);
     if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
       filePath = path.join(filePath, "index.html");

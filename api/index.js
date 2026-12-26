@@ -1163,6 +1163,9 @@ function toListedAgent(agent, endpointUrl) {
 function getAgentById(id) {
   return listAgents().find((agent) => agent.id === id);
 }
+function getDeveloperAgent(id) {
+  return developerAgents.get(id);
+}
 function getAgentEndpointUrl(id) {
   return developerAgents.get(id)?.endpointUrl;
 }
@@ -1189,7 +1192,7 @@ function restoreDeveloperAgentsFromDatabase(agents) {
 function listAgents() {
   return [
     ...BASE_AGENTS.map((agent) => toListedAgent(agent)),
-    ...[...developerAgents.values()].map((agent) => toListedAgent(agent.profile, agent.endpointUrl))
+    ...[...developerAgents.values()].map((agent) => toListedAgent(agent.profile))
   ];
 }
 function setAgentBusy(agentId, isBusy) {
@@ -1617,6 +1620,21 @@ async function verifyAgentOwnerSignature(input) {
 
 // backend/src/routes/agents.ts
 var agentsRouter = (0, import_express.Router)();
+async function requireOwnerView(req, agentId) {
+  const agent = getAgentById(agentId);
+  if (!agent) {
+    throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
+  }
+  const auth = readAgentAuthPayload(req);
+  await verifyAgentOwnerSignature({
+    action: "view",
+    agentId,
+    walletAddress: agent.walletAddress,
+    signature: auth.signature,
+    timestamp: auth.timestamp
+  });
+  return agent;
+}
 agentsRouter.get("/agents", (_req, res) => {
   const body = { agents: listAgents() };
   res.json(body);
@@ -1625,6 +1643,15 @@ agentsRouter.post(
   "/agents",
   agentRegisterRateLimit,
   asyncHandler(async (req, res) => {
+    const request = await parseRegisterAgentRequest(req.body);
+    const auth = readAgentAuthPayload(req);
+    await verifyAgentOwnerSignature({
+      action: "register",
+      agentId: request.walletAddress,
+      walletAddress: request.walletAddress,
+      signature: auth.signature,
+      timestamp: auth.timestamp
+    });
     const agent = await registerDeveloperAgent(req.body);
     await flushPersistence();
     const body = { agent };
@@ -1632,8 +1659,19 @@ agentsRouter.post(
   })
 );
 agentsRouter.get(
+  "/agents/:id",
+  asyncHandler(async (req, res) => {
+    const agent = await requireOwnerView(req, req.params.id);
+    const developer = getDeveloperAgent(agent.id);
+    res.json({
+      agent: developer ? { ...agent, endpointUrl: developer.endpointUrl } : agent
+    });
+  })
+);
+agentsRouter.get(
   "/agents/:id/jobs",
   asyncHandler(async (req, res) => {
+    await requireOwnerView(req, req.params.id);
     const body = { jobs: listFundedJobsForAgent(req.params.id) };
     res.json(body);
   })
@@ -2251,6 +2289,10 @@ async function servePreview(taskIdParam, relativePath, res) {
       throw new HttpError(404, "TASK_NOT_FOUND", "Task not found");
     }
     const requested = relativePath && relativePath !== "/" ? relativePath : "index.html";
+    const requestedName = requested.replace(/\\/g, "/").split("/").filter(Boolean).pop() || "";
+    if (INTERNAL_TASK_FILES.has(requestedName) || INTERNAL_TASK_FILES.has(requested.replace(/\\/g, "/"))) {
+      throw new HttpError(404, "PREVIEW_NOT_FOUND", "Preview file not found");
+    }
     let filePath = resolveSafeTaskPath(taskId, requested);
     if (import_fs8.default.existsSync(filePath) && import_fs8.default.statSync(filePath).isDirectory()) {
       filePath = import_path8.default.join(filePath, "index.html");

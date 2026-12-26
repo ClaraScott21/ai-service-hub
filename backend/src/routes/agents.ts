@@ -10,8 +10,10 @@ import { listFundedJobsForAgent } from "../agents/jobs";
 import {
   deleteDeveloperAgent,
   getAgentById,
+  getDeveloperAgent,
   getMutableDeveloperAgent,
   listAgents,
+  parseRegisterAgentRequest,
   registerDeveloperAgent,
   updateDeveloperAgent,
 } from "../agents/registry";
@@ -22,6 +24,22 @@ import { readAgentAuthPayload, verifyAgentOwnerSignature } from "../services/age
 
 export const agentsRouter = Router();
 
+async function requireOwnerView(req: Parameters<typeof readAgentAuthPayload>[0], agentId: string) {
+  const agent = getAgentById(agentId);
+  if (!agent) {
+    throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
+  }
+  const auth = readAgentAuthPayload(req);
+  await verifyAgentOwnerSignature({
+    action: "view",
+    agentId,
+    walletAddress: agent.walletAddress,
+    signature: auth.signature,
+    timestamp: auth.timestamp,
+  });
+  return agent;
+}
+
 agentsRouter.get("/agents", (_req, res) => {
   const body: ListAgentsResponse = { agents: listAgents() };
   res.json(body);
@@ -31,6 +49,15 @@ agentsRouter.post(
   "/agents",
   agentRegisterRateLimit,
   asyncHandler(async (req, res) => {
+    const request = await parseRegisterAgentRequest(req.body);
+    const auth = readAgentAuthPayload(req);
+    await verifyAgentOwnerSignature({
+      action: "register",
+      agentId: request.walletAddress,
+      walletAddress: request.walletAddress,
+      signature: auth.signature,
+      timestamp: auth.timestamp,
+    });
     const agent = await registerDeveloperAgent(req.body);
     await flushPersistence();
     const body: RegisterAgentResponse = { agent };
@@ -39,8 +66,20 @@ agentsRouter.post(
 );
 
 agentsRouter.get(
+  "/agents/:id",
+  asyncHandler(async (req, res) => {
+    const agent = await requireOwnerView(req, req.params.id);
+    const developer = getDeveloperAgent(agent.id);
+    res.json({
+      agent: developer ? { ...agent, endpointUrl: developer.endpointUrl } : agent,
+    });
+  })
+);
+
+agentsRouter.get(
   "/agents/:id/jobs",
   asyncHandler(async (req, res) => {
+    await requireOwnerView(req, req.params.id);
     const body: ListAgentJobsResponse = { jobs: listFundedJobsForAgent(req.params.id) };
     res.json(body);
   })

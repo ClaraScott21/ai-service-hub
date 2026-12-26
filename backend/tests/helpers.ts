@@ -16,8 +16,35 @@ import {
   type Hex,
   type OnChainTask,
   type TaskRecord,
+  type AgentAuthAction,
+  buildAgentAuthMessage,
 } from "../../shared/types";
+import { privateKeyToAccount } from "viem/accounts";
 import { createDispatchingLlm } from "./mock-site-llm";
+
+export const TEST_DEVELOPER_KEY =
+  "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" as const;
+export const testDeveloper = privateKeyToAccount(TEST_DEVELOPER_KEY);
+
+export async function signAgentAuth(
+  action: AgentAuthAction,
+  agentId: string,
+  timestamp = Date.now(),
+  account = testDeveloper
+) {
+  const message = buildAgentAuthMessage(action, agentId, timestamp);
+  const signature = await account.signMessage({ message });
+  return { signature, timestamp };
+}
+
+export async function signedRegistrationBody(
+  fields: Record<string, unknown>,
+  account = testDeveloper
+) {
+  const walletAddress = typeof fields.walletAddress === "string" ? fields.walletAddress : account.address;
+  const auth = await signAgentAuth("register", walletAddress, Date.now(), account);
+  return { ...fields, walletAddress, ...auth };
+}
 
 export const CLIENT = "0xefef200D2b22968fa219B21Ae032713F4799eBD5";
 export const AGENT = "0x6c6e5D82892b46382D24bca272da895Acd59dd76";

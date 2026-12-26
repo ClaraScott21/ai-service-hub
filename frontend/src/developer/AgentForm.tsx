@@ -73,7 +73,10 @@ export function AgentForm({
   /** Shown when the wallet address is changed. */
   walletNote?: string;
   /** Gets all fields, and only the fields that differ from the initial values. */
-  onSubmit: (fields: RegisterAgentRequest, changed: Partial<RegisterAgentRequest>) => void;
+  onSubmit: (
+    fields: Omit<RegisterAgentRequest, "signature" | "timestamp">,
+    changed: Partial<Omit<RegisterAgentRequest, "signature" | "timestamp">>
+  ) => void;
   onCancel?: () => void;
 }) {
   const [form, setForm] = useState(initial);
@@ -87,7 +90,7 @@ export function AgentForm({
       priceUsdc ? null : "Enter a price above 0 USDC, with at most 6 decimal places."
     );
     if (!priceUsdc) return;
-    const fields: RegisterAgentRequest = {
+    const fields: Omit<RegisterAgentRequest, "signature" | "timestamp"> = {
       name: form.name.trim(),
       description: form.description.trim(),
       category: form.category,
@@ -103,7 +106,7 @@ export function AgentForm({
       const field = (key === "priceUsdc" ? "price" : key) as keyof AgentFormValues;
       return form[field] !== initial[field];
     };
-    const changed: Partial<RegisterAgentRequest> = Object.fromEntries(
+    const changed: Partial<Omit<RegisterAgentRequest, "signature" | "timestamp">> = Object.fromEntries(
       Object.entries(fields).filter(([key]) => isChanged(key))
     );
     onSubmit(fields, changed);

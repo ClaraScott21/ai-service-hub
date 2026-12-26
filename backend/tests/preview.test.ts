@@ -39,6 +39,13 @@ describe("GET /preview/:taskId", () => {
     assert.match(html, /styles\.css/);
   });
 
+  it("does not serve internal task logs", async () => {
+    const response = await fetch(`${server.baseUrl}/preview/${taskId}/messages.json`);
+    const text = await response.text();
+    assert.equal(response.status, 404);
+    assert.equal(text.includes("fromAgent"), false);
+  });
+
   it("serves CSS with the correct content type", async () => {
     const response = await fetch(`${server.baseUrl}/preview/${taskId}/styles.css`);
     assert.equal(response.status, 200);

@@ -116,7 +116,7 @@ export interface AgentProfile {
   reputation: number;
   status: AgentStatus;
   walletAddress: Address;
-  /** Present for developer-registered agents. Built-in agents omit this field. */
+  /** Present only for the owner after a wallet signature. Public lists omit this field. */
   endpointUrl?: string;
 }
 
@@ -238,6 +238,10 @@ export interface RegisterAgentRequest {
   priceUsdc: string;
   walletAddress: Address;
   endpointUrl: string;
+  /** EVM personal_sign hex signature of `buildAgentAuthMessage("register", walletAddress, timestamp)`. */
+  signature: Hex;
+  /** Unix milliseconds included in the signed message. */
+  timestamp: number;
 }
 
 export interface RegisterAgentResponse {
@@ -245,7 +249,7 @@ export interface RegisterAgentResponse {
 }
 
 /**
- * Developer-agent wallet authorization for PATCH/DELETE /api/agents/:id.
+ * Developer-agent wallet authorization for register, private reads, PATCH, and DELETE.
  *
  * Sign this exact UTF-8 string with the agent's currently registered wallet
  * (wagmi `signMessageAsync({ message })`). Timestamp is Unix milliseconds.
@@ -258,7 +262,7 @@ export interface RegisterAgentResponse {
  *   Agent ID: dev_copy_agent_a1b2c3
  *   Timestamp: 1735200000000
  */
-export const AGENT_AUTH_ACTIONS = ["update", "delete"] as const;
+export const AGENT_AUTH_ACTIONS = ["register", "view", "update", "delete"] as const;
 export type AgentAuthAction = (typeof AGENT_AUTH_ACTIONS)[number];
 export const AGENT_AUTH_MAX_AGE_MS = 5 * 60 * 1000;
 export const AGENT_AUTH_CLOCK_SKEW_MS = 60 * 1000;

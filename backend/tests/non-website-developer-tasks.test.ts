@@ -16,12 +16,14 @@ import {
   TX,
   installMocks,
   seedTask,
+  signedRegistrationBody,
   startTestServer,
+  testDeveloper,
   waitForStatus,
 } from "./helpers";
 import { createDispatchingLlm } from "./mock-site-llm";
 
-const DEV_WALLET = "0x6c6e5D82892b46382D24bca272da895Acd59dd76";
+const DEV_WALLET = testDeveloper.address;
 const SEO_MARKDOWN = `# Hero headline
 Feature copy for the product launch.
 `;
@@ -79,15 +81,17 @@ async function registerSeoAgent(
 ) {
   const created = await server.request("/api/agents", {
     method: "POST",
-    body: JSON.stringify({
-      name: "SEO & Copy Agent",
-      description: "Generates SEO metadata, hero headlines, and feature copy.",
-      category: "marketing",
-      capabilities: ["seo", "copywriting", "metadata"],
-      priceUsdc: "500000",
-      walletAddress: DEV_WALLET,
-      endpointUrl,
-    }),
+    body: JSON.stringify(
+      await signedRegistrationBody({
+        name: "SEO & Copy Agent",
+        description: "Generates SEO metadata, hero headlines, and feature copy.",
+        category: "marketing",
+        capabilities: ["seo", "copywriting", "metadata"],
+        priceUsdc: "500000",
+        walletAddress: DEV_WALLET,
+        endpointUrl,
+      })
+    ),
   });
   assert.equal(created.status, 201);
   return created.body.agent.id as string;

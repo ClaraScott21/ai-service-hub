@@ -6,10 +6,20 @@ import path from "path";
 import { after, before, describe, it } from "node:test";
 import { GENERATED_ROOT } from "../src/config";
 import { setLlmClientForTests } from "../src/services/llm";
-import { CLIENT, ESCROW, TX, installMocks, mockPlan, startTestServer, waitForStatus } from "./helpers";
+import {
+  CLIENT,
+  ESCROW,
+  TX,
+  installMocks,
+  mockPlan,
+  signedRegistrationBody,
+  startTestServer,
+  testDeveloper,
+  waitForStatus,
+} from "./helpers";
 import { createDispatchingLlm } from "./mock-site-llm";
 
-const DEV_WALLET = "0x6c6e5D82892b46382D24bca272da895Acd59dd76";
+const DEV_WALLET = testDeveloper.address;
 
 interface WebhookCapture {
   calls: unknown[];
@@ -65,7 +75,7 @@ async function registerAgent(
 ) {
   const result = await server.request("/api/agents", {
     method: "POST",
-    body: JSON.stringify(registrationBody(endpointUrl, overrides)),
+    body: JSON.stringify(await signedRegistrationBody(registrationBody(endpointUrl, overrides))),
   });
   return result;
 }
@@ -116,7 +126,7 @@ describe("developer agent registration and webhooks", () => {
       );
       assert.ok(registered);
       assert.equal(registered.reputation, 70);
-      assert.equal(registered.endpointUrl, webhook.endpointUrl);
+      assert.equal(registered.endpointUrl, undefined);
     } finally {
       await webhook.close();
     }
