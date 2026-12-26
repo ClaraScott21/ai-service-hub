@@ -59,14 +59,16 @@ async function startWebhookServer(
   };
 }
 
-function seoPlan(developerId: string) {
+function seoPlan(developerId: string, includeTestingAgent = true) {
   return {
     summary: "Hire the SEO copy agent",
-    selectedAgents: [developerId, "testing_agent"],
-    subtasks: [
-      { assignedAgent: developerId, description: "Write SEO metadata, hero headlines, and feature copy" },
-      { assignedAgent: "testing_agent", description: "Verify the delivered copy files" },
-    ],
+    selectedAgents: includeTestingAgent ? [developerId, "testing_agent"] : [developerId],
+    subtasks: includeTestingAgent
+      ? [
+          { assignedAgent: developerId, description: "Write SEO metadata, hero headlines, and feature copy" },
+          { assignedAgent: "testing_agent", description: "Verify the delivered copy files" },
+        ]
+      : [{ assignedAgent: developerId, description: "Write SEO metadata, hero headlines, and feature copy" }],
     acceptanceCriteria: "",
   };
 }
@@ -107,7 +109,14 @@ async function planAndFundSeoTask(
     }),
   });
   assert.equal(planned.status, 201);
-  assert.deepEqual(planned.body.task.selectedAgents, [developerId, "testing_agent"]);
+  assert.deepEqual(planned.body.task.selectedAgents, [developerId]);
+  assert.equal(planned.body.task.quotedPriceUsdc, "500000");
+  assert.equal(
+    planned.body.task.subtasks.some(
+      (subtask: { assignedAgent: string }) => subtask.assignedAgent === "testing_agent"
+    ),
+    false
+  );
   const taskId = planned.body.task.id as string;
   const funded = await server.request(`/api/tasks/${taskId}/confirm-funded`, {
     method: "POST",
@@ -140,15 +149,69 @@ describe("non-website developer-agent tasks", () => {
       const prompt = getOrchestratorSystemPrompt();
       assert.match(prompt, new RegExp(developerId));
       assert.match(prompt, /non-website task that matches a registered developer agent/);
-      assert.match(prompt, /assign only the matching developer agent\(s\) and testing_agent/);
-      assert.match(prompt, /Do not add frontend_agent, design_agent, or backend_agent/);
+      assert.match(prompt, /assign only the matching developer agent\(s\)/);
+      assert.match(prompt, /testing_agent is only for website tasks/);
+      assert.match(prompt, /Do not assign testing_agent to non-website tasks/);
+      assert.match(prompt, /Do not add testing_agent, frontend_agent, design_agent, or backend_agent/);
+      assert.doesNotMatch(prompt, /assign only the matching developer agent\(s\) and testing_agent/);
     } finally {
       await webhook.close();
       installMocks();
     }
   });
 
-  it("passes Testing Agent and reaches submitted for markdown and JSON deliverables", async () => {
+  it("quotes only the developer agent price and strips a mistaken testing_agent", async () => {
+    installMocks();
+    const webhook = await startWebhookServer(() => ({
+      body: { status: "completed", summary: "unused" },
+    }));
+    try {
+      const developerId = await registerSeoAgent(server, webhook.endpointUrl);
+      for (const includeTestingAgent of [false, true]) {
+        setLlmClientForTests(createDispatchingLlm(seoPlan(developerId, includeTestingAgent)));
+        const planned = await server.request("/api/tasks/plan", {
+          method: "POST",
+          body: JSON.stringify({
+            clientWallet: CLIENT,
+            description: "Generates SEO metadata, hero headlines, feature copy",
+            budgetUsdc: "10000000",
+            acceptanceCriteria:
+              "The delivered files include SEO metadata, a hero headline, and feature copy.",
+          }),
+        });
+        assert.equal(planned.status, 201);
+        assert.deepEqual(planned.body.task.selectedAgents, [developerId]);
+        assert.equal(planned.body.task.quotedPriceUsdc, "500000");
+        assert.equal(planned.body.task.selectedAgents.includes("testing_agent"), false);
+      }
+    } finally {
+      await webhook.close();
+      installMocks();
+    }
+  });
+
+  it("still includes testing_agent when planning a website task", async () => {
+    installMocks();
+    const planned = await server.request("/api/tasks/plan", {
+      method: "POST",
+      body: JSON.stringify({
+        clientWallet: CLIENT,
+        description: "Build me an online shoe store with product listings, a shopping cart, and checkout.",
+        budgetUsdc: "10000000",
+        acceptanceCriteria: "Working cart and checkout.",
+      }),
+    });
+    assert.equal(planned.status, 201);
+    assert.equal(planned.body.task.selectedAgents.includes("testing_agent"), true);
+    assert.deepEqual(planned.body.task.selectedAgents.sort(), [
+      "backend_agent",
+      "design_agent",
+      "frontend_agent",
+      "testing_agent",
+    ]);
+  });
+
+  it("validates developer-agent files and reaches submitted for markdown and JSON deliverables", async () => {
     installMocks();
     const webhook = await startWebhookServer((body) => ({
       body: {
@@ -174,6 +237,7 @@ describe("non-website developer-agent tasks", () => {
       const previewUrl = `${getPublicBaseUrl()}/preview/${taskId}/`;
 
       assert.equal(submitted.status, "submitted");
+      assert.equal(submitted.selectedAgents.includes("testing_agent"), false);
       assert.equal(
         submitted.selectedAgents.includes("frontend_agent") ||
           submitted.selectedAgents.includes("design_agent") ||
@@ -200,16 +264,7 @@ describe("non-website developer-agent tasks", () => {
         SEO_MARKDOWN
       );
 
-      const report = JSON.parse(
-        fs.readFileSync(path.join(GENERATED_ROOT, taskId, "test-report.json"), "utf8")
-      ) as { passed: boolean; checks: Array<{ name: string; ok: boolean }>; criteria: Array<{ ok: boolean }> };
-      assert.equal(report.passed, true);
-      assert.ok(report.checks.some((check) => check.name === "json:seo-copy.json" && check.ok));
-      assert.equal(report.criteria.every((item) => item.ok), true);
-      assert.equal(
-        report.checks.some((check) => check.name === "file:index.html"),
-        false
-      );
+      assert.equal(fs.existsSync(path.join(GENERATED_ROOT, taskId, "test-report.json")), false);
 
       const preview = await fetch(`${server.baseUrl}/preview/${taskId}/`);
       const html = await preview.text();
@@ -225,7 +280,7 @@ describe("non-website developer-agent tasks", () => {
     }
   });
 
-  it("fails Testing Agent when developer-agent output is empty or invalid JSON", async () => {
+  it("fails the task when developer-agent output is empty or invalid JSON", async () => {
     installMocks();
     const emptyWebhook = await startWebhookServer((body) => ({
       body: {
@@ -248,15 +303,21 @@ describe("non-website developer-agent tasks", () => {
       const developerId = await registerSeoAgent(server, emptyWebhook.endpointUrl);
       const taskId = await planAndFundSeoTask(server, developerId);
       const failed = await waitForStatus(server.request, taskId, "failed");
-      const testing = failed.subtasks.find(
-        (subtask: { assignedAgent: string }) => subtask.assignedAgent === "testing_agent"
+      assert.equal(failed.status, "failed");
+      assert.equal(failed.selectedAgents.includes("testing_agent"), false);
+      assert.equal(
+        failed.subtasks.some(
+          (subtask: { assignedAgent: string }) => subtask.assignedAgent === "testing_agent"
+        ),
+        false
       );
-      assert.equal(testing.status, "failed");
-      const report = JSON.parse(
-        fs.readFileSync(path.join(GENERATED_ROOT, taskId, "test-report.json"), "utf8")
-      ) as { passed: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> };
-      assert.equal(report.passed, false);
-      assert.ok(report.checks.some((check) => check.name === "deliverable-files" && !check.ok));
+      const live = await server.request(`/api/tasks/${taskId}`);
+      const failure = live.body.messages.find(
+        (message: { action: string; status?: string; summary?: string }) =>
+          message.action === "pipeline_failed" && message.status === "failed"
+      );
+      assert.ok(failure);
+      assert.match(failure.summary, /non-empty|missing or empty/i);
     } finally {
       await emptyWebhook.close();
       installMocks();
@@ -284,11 +345,13 @@ describe("non-website developer-agent tasks", () => {
       const taskId = await planAndFundSeoTask(server, developerId);
       const failed = await waitForStatus(server.request, taskId, "failed");
       assert.equal(failed.status, "failed");
-      const report = JSON.parse(
-        fs.readFileSync(path.join(GENERATED_ROOT, taskId, "test-report.json"), "utf8")
-      ) as { passed: boolean; checks: Array<{ name: string; ok: boolean }> };
-      assert.equal(report.passed, false);
-      assert.ok(report.checks.some((check) => check.name === "json:seo-copy.json" && !check.ok));
+      const live = await server.request(`/api/tasks/${taskId}`);
+      const failure = live.body.messages.find(
+        (message: { action: string; status?: string; summary?: string }) =>
+          message.action === "pipeline_failed" && message.status === "failed"
+      );
+      assert.ok(failure);
+      assert.match(failure.summary, /seo-copy\.json is not valid JSON/);
     } finally {
       await invalidWebhook.close();
       installMocks();
@@ -301,7 +364,7 @@ describe("non-website developer-agent tasks", () => {
     seedTask(taskId, {
       description: "Generates SEO metadata, hero headlines, feature copy",
       status: TaskStatus.Submitted,
-      selectedAgents: ["dev_seo_copy_agent_preview", "testing_agent"],
+      selectedAgents: ["dev_seo_copy_agent_preview"],
       acceptanceCriteria: "The delivered files include SEO metadata and a hero headline.",
     });
     writeTaskFile(taskId, "marketing-copy.md", `${SEO_MARKDOWN}<script>alert("xss")</script>\n`);
@@ -341,7 +404,7 @@ describe("non-website developer-agent tasks", () => {
       const taskId = "task_copy-fallback";
       seedTask(taskId, {
         description: "Generates SEO metadata, hero headlines, feature copy",
-        selectedAgents: ["dev_seo_copy_agent_fallback", "testing_agent"],
+        selectedAgents: ["dev_seo_copy_agent_fallback"],
         acceptanceCriteria:
           "The delivered files include SEO metadata, a hero headline, and feature copy.",
       });

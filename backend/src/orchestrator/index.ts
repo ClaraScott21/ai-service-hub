@@ -6,6 +6,7 @@ import {
   type Subtask,
   type TaskRecord,
 } from "../../../shared/types";
+import { taskIncludesWebsiteAgents } from "../agents/deliverable-files";
 import {
   getAgentById,
   listAgents,
@@ -40,7 +41,7 @@ You may assign work only to these pre-registered agents:
 - frontend_agent: interactive website UI for the client's actual task
 - design_agent: custom logo, brand identity, and styling assets
 - backend_agent: domain-specific data and client-side state logic
-- testing_agent: verify generated files exist, parse cleanly, and match the acceptance criteria
+- testing_agent: verify generated website files exist, parse cleanly, and match the acceptance criteria. testing_agent is only for website tasks.
 
 Return JSON only with this shape:
 {
@@ -55,6 +56,7 @@ Return JSON only with this shape:
 Rules:
 - selectedAgents and assignedAgent values must be from the four ids above.
 - For a website task, include frontend, design, backend, and testing.
+- testing_agent is only for website tasks, when frontend_agent, design_agent, or backend_agent is assigned.
 - design_agent may be subcontracted later by frontend_agent; still include design work in the plan.
 - Keep the client's original acceptance criteria intact. Do not rewrite, drop, paraphrase, or repeat them.
 - acceptanceCriteria must contain only the extra criteria you add, numbered. Use an empty string if the client's list is already complete.
@@ -81,7 +83,7 @@ You may assign work to these pre-registered agents:
 - frontend_agent: interactive website UI for the client's actual task
 - design_agent: custom logo, brand identity, and styling assets
 - backend_agent: domain-specific data and client-side state logic
-- testing_agent: verify generated files exist, parse cleanly, and match the acceptance criteria
+- testing_agent: verify generated website files exist, parse cleanly, and match the acceptance criteria. testing_agent is only for website tasks.
 
 You may also assign work to these registered developer agents when their capabilities match the task:
 ${catalog}
@@ -89,7 +91,7 @@ ${catalog}
 Return JSON only with this shape:
 {
   "summary": "short plan summary",
-  "selectedAgents": ["matching_agent_id", "testing_agent"],
+  "selectedAgents": ["matching_agent_id"],
   "subtasks": [
     { "assignedAgent": "matching_agent_id", "description": "..." }
   ],
@@ -98,8 +100,9 @@ Return JSON only with this shape:
 
 Rules:
 - selectedAgents and assignedAgent values must be ids from the catalog above.
+- testing_agent is only for website tasks, when frontend_agent, design_agent, or backend_agent is assigned. Do not assign testing_agent to non-website tasks handled solely by external developer agents, including writing, marketing/SEO, research, data, or security tasks.
 - For a website task, include frontend, design, backend, and testing unless a registered developer agent is a better match for that specialty.
-- For a non-website task that matches a registered developer agent (for example SEO, copywriting, research, or other specialist work that does not ask for a website), assign only the matching developer agent(s) and testing_agent. Do not add frontend_agent, design_agent, or backend_agent unless the client actually asked for a website, UI, branding assets, or site data/logic.
+- For a non-website task that matches a registered developer agent (for example writing, marketing/SEO, research, data, security, or other specialist work that does not ask for a website), assign only the matching developer agent(s). Do not add testing_agent, frontend_agent, design_agent, or backend_agent unless the client actually asked for a website, UI, branding assets, or site data/logic.
 - design_agent may be subcontracted later by frontend_agent; still include design work in the plan when the task is a website.
 - Keep the client's original acceptance criteria intact. Do not rewrite, drop, paraphrase, or repeat them.
 - acceptanceCriteria must contain only the extra criteria you add, numbered. Use an empty string if the client's list is already complete.
@@ -236,7 +239,7 @@ function normalizePlan(raw: unknown, request: PlanTaskRequest): {
   const llmAgents = unique(asStringArray(plan.selectedAgents).filter(isAssignableAgentId));
   const rawSubtasks = Array.isArray(plan.subtasks) ? (plan.subtasks as LlmSubtask[]) : [];
 
-  const subtasks = rawSubtasks
+  let subtasks = rawSubtasks
     .map((item) => ({
       assignedAgent: typeof item.assignedAgent === "string" ? item.assignedAgent : "",
       description: typeof item.description === "string" ? item.description.trim() : "",
@@ -251,16 +254,30 @@ function normalizePlan(raw: unknown, request: PlanTaskRequest): {
     );
   }
 
-  const selectedAgents = unique([
+  let selectedAgents = unique([
     ...llmAgents,
     ...subtasks.map((item) => item.assignedAgent),
   ]);
 
-  if (selectedAgents.includes("frontend_agent") && !selectedAgents.includes("design_agent")) {
-    selectedAgents.push("design_agent");
+  const websiteTask = taskIncludesWebsiteAgents(selectedAgents);
+  if (websiteTask) {
+    if (selectedAgents.includes("frontend_agent") && !selectedAgents.includes("design_agent")) {
+      selectedAgents.push("design_agent");
+    }
+    if (!selectedAgents.includes("testing_agent")) {
+      selectedAgents.push("testing_agent");
+    }
+  } else {
+    selectedAgents = selectedAgents.filter((id) => id !== "testing_agent");
+    subtasks = subtasks.filter((item) => item.assignedAgent !== "testing_agent");
   }
-  if (!selectedAgents.includes("testing_agent")) {
-    selectedAgents.push("testing_agent");
+
+  if (subtasks.length === 0) {
+    throw new HttpError(
+      502,
+      "LLM_INVALID_PLAN",
+      "Orchestrator LLM did not return valid subtasks for the available agents"
+    );
   }
 
   if (selectedAgents.length === 0) {
