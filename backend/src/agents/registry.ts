@@ -49,7 +49,7 @@ const BASE_AGENTS: Omit<AgentProfile, "reputation" | "status">[] = [
     description: "Builds a custom interactive website for the client's task, including listings, forms, cart, or other requested UI.",
     category: AgentCategory.Frontend,
     capabilities: ["ui", "website", "interactive"],
-    priceUsdc: "2000000",
+    priceUsdc: "20000",
     walletAddress: agentWallet,
   },
   {
@@ -58,7 +58,7 @@ const BASE_AGENTS: Omit<AgentProfile, "reputation" | "status">[] = [
     description: "Produces a custom logo, brand identity, and stylesheet for the client's task.",
     category: AgentCategory.Design,
     capabilities: ["logo", "branding", "styling"],
-    priceUsdc: "1000000",
+    priceUsdc: "10000",
     walletAddress: agentWallet,
   },
   {
@@ -67,7 +67,7 @@ const BASE_AGENTS: Omit<AgentProfile, "reputation" | "status">[] = [
     description: "Writes domain-specific data and client-side state logic for the client's task.",
     category: AgentCategory.Backend,
     capabilities: ["data", "state", "client-logic"],
-    priceUsdc: "2000000",
+    priceUsdc: "20000",
     walletAddress: agentWallet,
   },
   {
@@ -76,7 +76,7 @@ const BASE_AGENTS: Omit<AgentProfile, "reputation" | "status">[] = [
     description: "Checks that generated website files exist, parse cleanly, and match the acceptance criteria.",
     category: AgentCategory.Testing,
     capabilities: ["verification", "preview", "acceptance-criteria"],
-    priceUsdc: "1000000",
+    priceUsdc: "10000",
     walletAddress: agentWallet,
   },
 ];
