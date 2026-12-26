@@ -43,11 +43,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     );
   }
 
+  const contentType = response.headers.get("content-type") || "";
   const body = (await response.json().catch(() => null)) as T | Partial<ApiError> | null;
   if (!response.ok || body === null) {
     const apiError = (body ?? {}) as Partial<ApiError>;
+    const fallback = contentType.includes("text/html")
+      ? "The backend did not return JSON."
+      : `Request failed: ${response.status}`;
     throw new ApiRequestError(
-      apiError.error || `Request failed: ${response.status}`,
+      apiError.error || fallback,
       apiError.code || "UNKNOWN",
       apiError.details
     );
