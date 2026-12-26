@@ -1,114 +1,85 @@
 import type { Deliverable } from "../../../shared/types";
 import { writeTaskFile } from "../paths";
+import { llmClient } from "../services/llm";
 import { recordMessage } from "./messages";
+import {
+  SITE_FILES,
+  asObject,
+  assertJsSyntax,
+  assertNoExternalNetworkDeps,
+  invalidLlmOutput,
+  requireNonEmptyString,
+  requireTask,
+  taskBrief,
+} from "./site-validate";
 
-export const CATALOG = [
-  { id: "stride-one", name: "Stride One", priceUsd: 89, image: "assets/products/stride-one.svg", description: "Everyday trainer with a cushioned sole." },
-  { id: "court-low", name: "Court Low", priceUsd: 74, image: "assets/products/court-low.svg", description: "Low-top court shoe for city walking." },
-  { id: "trail-peak", name: "Trail Peak", priceUsd: 119, image: "assets/products/trail-peak.svg", description: "Trail runner with a grippy outsole." },
-  { id: "night-runner", name: "Night Runner", priceUsd: 99, image: "assets/products/night-runner.svg", description: "Lightweight night-run shoe." },
-  { id: "cloud-knit", name: "Cloud Knit", priceUsd: 109, image: "assets/products/cloud-knit.svg", description: "Knit upper with a soft ride." },
-  { id: "harbor-boot", name: "Harbor Boot", priceUsd: 129, image: "assets/products/harbor-boot.svg", description: "Water-resistant boot for wet streets." },
-];
+export const BACKEND_AGENT_SYSTEM_PROMPT = `You are the AgentTrust Backend Agent.
+Generate realistic, domain-specific data and client-side state logic for the client's actual website task.
+Do not default to a shoe catalog unless the client asked for shoes.
 
-const CART_CORE = `(function (root, factory) {
-  if (typeof module === "object" && module.exports) {
-    module.exports = factory();
-  } else {
-    root.ShoeCart = factory();
+Return JSON only with this shape:
+{
+  "data": { "title": "...", "items": [ { "id": "...", "name": "...", "...": "domain fields" } ] },
+  "storeJs": "browser JavaScript that defines window.SiteStore helpers for this task"
+}
+
+Rules:
+- data must be a JSON object with rich structured items or content that match the prompt (menu items, books, shoes, projects, rooms, and so on).
+- Include at least 4 domain items when the task is a catalog, menu, gallery, listings, or portfolio.
+- storeJs must be valid JavaScript with no external network calls.
+- storeJs must attach helpers to window.SiteStore for whatever the task needs: cart, booking, form submission, filtering, or similar.
+- If the task needs a cart or checkout, SiteStore must support add, quantity updates, remove, totals, and checkout validation.
+- Do not invent a shoe store for unrelated tasks.`;
+
+function assertRichData(data: unknown): Record<string, unknown> {
+  const parsed = asObject(data, "data");
+  const serialized = JSON.stringify(parsed);
+  if (serialized.length < 40) {
+    throw invalidLlmOutput("data.json content is too small to be a real domain dataset");
   }
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
-  function clone(cart) {
-    return cart.map(function (item) {
-      return { id: item.id, name: item.name, priceUsd: item.priceUsd, quantity: item.quantity };
-    });
-  }
-
-  function addItem(cart, product, quantity) {
-    var qty = quantity == null ? 1 : quantity;
-    if (!product || !product.id) throw new Error("product is required");
-    if (qty <= 0) throw new Error("quantity must be positive");
-    var next = clone(cart || []);
-    var existing = next.find(function (item) { return item.id === product.id; });
-    if (existing) existing.quantity += qty;
-    else next.push({ id: product.id, name: product.name, priceUsd: product.priceUsd, quantity: qty });
-    return next;
-  }
-
-  function setQuantity(cart, productId, quantity) {
-    var next = clone(cart || []);
-    if (quantity <= 0) return next.filter(function (item) { return item.id !== productId; });
-    return next.map(function (item) {
-      if (item.id === productId) item.quantity = quantity;
-      return item;
-    });
-  }
-
-  function removeItem(cart, productId) {
-    return clone(cart || []).filter(function (item) { return item.id !== productId; });
-  }
-
-  function cartTotal(cart) {
-    return (cart || []).reduce(function (sum, item) {
-      return sum + item.priceUsd * item.quantity;
-    }, 0);
-  }
-
-  function checkout(cart, customer) {
-    if (!cart || cart.length === 0) {
-      return { ok: false, error: "Cart is empty" };
-    }
-    if (!customer || !customer.name || !customer.email || !customer.address) {
-      return { ok: false, error: "Name, email, and address are required" };
-    }
-    if (String(customer.email).indexOf("@") === -1) {
-      return { ok: false, error: "Email is invalid" };
-    }
-    return {
-      ok: true,
-      orderId: "ord_" + Date.now().toString(36),
-      totalUsd: cartTotal(cart),
-      items: clone(cart),
-      customer: {
-        name: customer.name,
-        email: customer.email,
-        address: customer.address
-      }
-    };
-  }
-
-  return {
-    addItem: addItem,
-    setQuantity: setQuantity,
-    removeItem: removeItem,
-    cartTotal: cartTotal,
-    checkout: checkout
-  };
-});
-`;
+  return parsed;
+}
 
 export async function runBackendAgent(taskId: string): Promise<Deliverable> {
+  const task = requireTask(taskId);
+
   recordMessage({
     taskId,
     fromAgent: "orchestrator",
     toAgent: "backend_agent",
     action: "execute_task",
-    requirements: { description: "Write catalog data and cart/checkout logic" },
+    requirements: {
+      description: task.description,
+      acceptanceCriteria: task.acceptanceCriteria,
+    },
     status: "running",
   });
 
-  writeTaskFile(taskId, "data/catalog.json", JSON.stringify({ products: CATALOG }, null, 2));
-  writeTaskFile(taskId, "js/cart-core.js", CART_CORE);
-  writeTaskFile(
-    taskId,
-    "js/catalog.js",
-    `window.SHOE_CATALOG = ${JSON.stringify(CATALOG, null, 2)};\n`
+  const raw = await llmClient.completeJson(
+    BACKEND_AGENT_SYSTEM_PROMPT,
+    JSON.stringify(
+      {
+        ...taskBrief(task),
+        outputFiles: [SITE_FILES.data, SITE_FILES.store],
+      },
+      null,
+      2
+    )
   );
+
+  const output = asObject(raw, "Backend Agent output");
+  const data = assertRichData(output.data);
+  const storeJs = requireNonEmptyString(output.storeJs, "storeJs");
+  assertJsSyntax(storeJs, SITE_FILES.store);
+  assertNoExternalNetworkDeps(storeJs, SITE_FILES.store);
+
+  writeTaskFile(taskId, SITE_FILES.data, JSON.stringify(data, null, 2) + "\n");
+  writeTaskFile(taskId, SITE_FILES.store, storeJs.trim() + "\n");
 
   const deliverable: Deliverable = {
     type: "api",
-    location: `generated/${taskId}/js/cart-core.js`,
-    summary: "Backend Agent wrote catalog data and working cart/checkout logic to disk.",
+    location: `generated/${taskId}/${SITE_FILES.data}`,
+    summary: "Backend Agent wrote domain data.json and client-side store.js for this task.",
     verified: false,
   };
 
@@ -120,11 +91,7 @@ export async function runBackendAgent(taskId: string): Promise<Deliverable> {
     status: "completed",
     deliverable,
     summary: deliverable.summary,
-    evidence: [
-      `generated/${taskId}/data/catalog.json`,
-      `generated/${taskId}/js/cart-core.js`,
-      `generated/${taskId}/js/catalog.js`,
-    ],
+    evidence: [`generated/${taskId}/${SITE_FILES.data}`, `generated/${taskId}/${SITE_FILES.store}`],
   });
 
   return deliverable;
