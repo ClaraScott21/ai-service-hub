@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { CHAIN_CONFIG } from "@shared/types";
+import { CHAIN_CONFIG, SubtaskStatus, TaskStatus } from "@shared/types";
+import { KlerafiLogo } from "../../components/KlerafiLogo";
 import { Notice, SECONDARY_BUTTON } from "../../components/ui";
 import { readSavedCreateTx } from "../../lib/payment";
 import { WalletControls } from "../../components/WalletControls";
@@ -42,6 +43,10 @@ export function Layout({
   const { taskId } = useCurrentTask();
   const { data: task } = useTask(taskId);
   const { isConfirmed } = usePlanConfirmation(task);
+  // Only while the backend says that an agent is working now.
+  const isWorking =
+    task?.status === TaskStatus.Running &&
+    task.subtasks.some((subtask) => subtask.status === SubtaskStatus.Running);
   // A payment that was already sent also counts, for example after a page refresh.
   const isPlanConfirmed = isConfirmed || (!!task && !!readSavedCreateTx(task.id));
   const states = stepStates(task, isPlanConfirmed);
@@ -54,7 +59,7 @@ export function Layout({
       <header className="border-b border-slate-800 bg-slate-950/60">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <img src="/logo.png" alt="" width={48} height={48} className="h-12 w-12 shrink-0" />
+            <KlerafiLogo isWorking={isWorking} className="h-12 w-12 shrink-0" />
             <div className="min-w-0">
               <h1 className="text-xl font-semibold text-slate-50 sm:text-2xl">Klerafi</h1>
               <p className="text-xs text-slate-400 sm:text-sm">
