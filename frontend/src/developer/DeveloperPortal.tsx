@@ -1,9 +1,9 @@
 import type { Address, OnChainTask } from "@shared/types";
 import { CHAIN_CONFIG, DisputeRuling, EscrowTaskStatus } from "@shared/types";
-import { DeveloperLayout } from "../components/DeveloperLayout";
+import { DeveloperLayout } from "./DeveloperLayout";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { EvidenceForm } from "../components/EvidenceForm";
-import { useAgentJobs } from "../hooks/useAgentJobs";
+import { useAgentJobs } from "./useAgentJobs";
 import { useWallet } from "../hooks/useWallet";
 import { formatUsdcPrice } from "../lib/format";
 import { paymentErrorText } from "../lib/payment";

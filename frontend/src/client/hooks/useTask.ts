@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { TaskStatus } from "@shared/types";
-import { api, ApiRequestError } from "../api/client";
+import { api, ApiRequestError } from "../../api/client";
 
 export const taskQueryKey = (taskId: string | null) => ["task", taskId] as const;
 

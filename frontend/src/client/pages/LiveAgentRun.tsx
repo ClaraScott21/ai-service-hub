@@ -1,5 +1,5 @@
 import { SubtaskStatus, TaskStatus } from "@shared/types";
-import { ErrorMessage } from "../components/ErrorMessage";
+import { ErrorMessage } from "../../components/ErrorMessage";
 import { useCurrentTask } from "../context/CurrentTaskContext";
 import { useAgents } from "../hooks/useAgents";
 import { useTask } from "../hooks/useTask";

@@ -1,6 +1,6 @@
 import type { AgentProfile, TaskRecord } from "@shared/types";
 import { useIsPaying } from "../hooks/usePayment";
-import { formatUsdcPrice } from "../lib/format";
+import { formatUsdcPrice } from "../../lib/format";
 import { PaymentPanel } from "./PaymentPanel";
 
 /** Shows a plan exactly as the backend returned it. */
