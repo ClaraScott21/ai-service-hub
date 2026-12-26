@@ -48,8 +48,9 @@ Do not edit another member's folder. If a shared type or ABI must change, agree 
 | Court | Agentic Commerce Court, court `8`, `3` jurors, classic dispute kit `1` |
 | Client demo wallet | `0xefef200D2b22968fa219B21Ae032713F4799eBD5` |
 | Agent demo wallet | `0x6c6e5D82892b46382D24bca272da895Acd59dd76` |
-| AgentTrustEscrow | `0x605A718490B1Bb113d78f58576B7E965e9999c89` |
-| Escrow Arbiscan | `https://sepolia.arbiscan.io/address/0x605A718490B1Bb113d78f58576B7E965e9999c89` |
+| AgentTrustEscrow | `0x94cA73ac89Dd505691e2CC50E221b8f5762d3601` |
+| Escrow Arbiscan | `https://sepolia.arbiscan.io/address/0x94cA73ac89Dd505691e2CC50E221b8f5762d3601` |
+| Kleros templateId | `219` |
 
 Never hardcode the Kleros arbitration fee. Read it live from `KlerosCore.arbitrationCost` or `AgentTrustEscrow.getArbitrationCost()`.
 
@@ -131,7 +132,7 @@ MetaMask must be on Arbitrum Sepolia (chain 421614). The client needs testnet US
 - `/contracts`: `AgentTrustEscrow` implemented. Local Hardhat tests cover happy path, all three ruling outcomes, and the security checks.
 - `/frontend`: client marketplace and developer portal. Task funding, live run, preview, dispute, and developer-agent registration talk to the live backend and Arbitrum Sepolia.
 - `/backend`: health, agent listing, developer-agent registration, planning, preview, and the agent pipeline are implemented. Confirm-funded / approve / dispute / ruling verify Arbitrum Sepolia receipts and do not return fake chain results. Registered developer agents persist to Postgres when `DATABASE_URL` is set, with a JSON fallback for local development.
-- Testnet deploy of the escrow is live on Arbitrum Sepolia at `0x605A718490B1Bb113d78f58576B7E965e9999c89` ([Arbiscan](https://sepolia.arbiscan.io/address/0x605A718490B1Bb113d78f58576B7E965e9999c89)). Deployed ABI and address are in `/shared/abi/AgentTrustEscrow.json`.
+- Testnet deploy of the escrow is live on Arbitrum Sepolia at `0x94cA73ac89Dd505691e2CC50E221b8f5762d3601` ([Arbiscan](https://sepolia.arbiscan.io/address/0x94cA73ac89Dd505691e2CC50E221b8f5762d3601)), with registered Kleros V2 `templateId: 219`. Deployed ABI and address are in `/shared/abi/AgentTrustEscrow.json`.
 
 ## Honesty Gate (ETHChiangmai '26)
 
