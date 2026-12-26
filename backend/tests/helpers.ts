@@ -1,0 +1,142 @@
+import http from "http";
+import { AddressInfo } from "net";
+import { createApp } from "../src/app";
+import { setChainVerifierForTests, type ChainVerifier } from "../src/services/chain";
+import { setLlmClientForTests, type LlmClient } from "../src/services/llm";
+import { setPinataClientForTests, type PinataClient } from "../src/services/pinata";
+import { taskStore } from "../src/store/memory";
+import { reputationStore } from "../src/store/reputation";
+import {
+  EscrowTaskStatus,
+  type Hex,
+  type OnChainTask,
+} from "../../shared/types";
+
+export const CLIENT = "0xefef200D2b22968fa219B21Ae032713F4799eBD5";
+export const AGENT = "0x6c6e5D82892b46382D24bca272da895Acd59dd76";
+export const ESCROW = "0x1111111111111111111111111111111111111111";
+export const TX = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Hex;
+
+export const mockPlan = {
+  summary: "Build a shoe store",
+  selectedAgents: ["frontend_agent", "design_agent", "backend_agent", "testing_agent"],
+  subtasks: [
+    { assignedAgent: "backend_agent", description: "Write catalog and cart logic" },
+    { assignedAgent: "frontend_agent", description: "Build listings, cart, and checkout" },
+    { assignedAgent: "design_agent", description: "Create logo and brand assets" },
+    { assignedAgent: "testing_agent", description: "Verify files and checkout" },
+  ],
+  acceptanceCriteria: "Store shows products, cart totals, and checkout.",
+};
+
+export function installMocks(options?: {
+  llm?: LlmClient;
+  chain?: Partial<ChainVerifier>;
+  pinata?: PinataClient;
+}) {
+  taskStore.resetForTests();
+  reputationStore.resetForTests();
+  setLlmClientForTests(
+    options?.llm || {
+      async completeJson() {
+        return mockPlan;
+      },
+    }
+  );
+  setPinataClientForTests(
+    options?.pinata || {
+      async pinJson() {
+        return { cid: "bafyTestCid", uri: "ipfs://bafyTestCid" };
+      },
+    }
+  );
+
+  const baseTask = (overrides: Partial<OnChainTask> = {}): OnChainTask => ({
+    id: "1",
+    client: CLIENT,
+    agent: AGENT,
+    amount: "6000000",
+    acceptanceCriteriaHash: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    metadataUri: "ipfs://meta",
+    deliverableUri: "",
+    evidenceUri: "ipfs://evidence",
+    status: EscrowTaskStatus.Funded,
+    disputeId: "0",
+    ruling: 0,
+    disputedBy: "0x0000000000000000000000000000000000000000",
+    ...overrides,
+  });
+
+  const chain: ChainVerifier = {
+    async verifyCreateTask(input) {
+      return baseTask({
+        amount: input.quotedPriceUsdc,
+        acceptanceCriteriaHash: input.acceptanceCriteriaHash,
+        client: input.clientWallet,
+        status: EscrowTaskStatus.Funded,
+      });
+    },
+    async verifyApprove() {
+      return baseTask({ status: EscrowTaskStatus.Released });
+    },
+    async verifyDispute(input) {
+      return baseTask({
+        status: EscrowTaskStatus.Disputed,
+        disputeId: "42",
+        evidenceUri: input.evidenceUri,
+        disputedBy: input.raisedBy,
+      });
+    },
+    async readRuling() {
+      return baseTask({
+        status: EscrowTaskStatus.Released,
+        disputeId: "42",
+        ruling: 1,
+      });
+    },
+    async submitWorkIfConfigured() {
+      return null;
+    },
+    ...options?.chain,
+  };
+  setChainVerifierForTests(chain);
+}
+
+export async function startTestServer() {
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  async function request(path: string, init?: RequestInit) {
+    const response = await fetch(`${baseUrl}${path}`, {
+      headers: { "content-type": "application/json", ...(init?.headers || {}) },
+      ...init,
+    });
+    const text = await response.text();
+    const body = text ? JSON.parse(text) : null;
+    return { status: response.status, body, headers: response.headers };
+  }
+
+  async function close() {
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+
+  return { baseUrl, request, close };
+}
+
+export async function waitForStatus(
+  request: (path: string, init?: RequestInit) => Promise<{ status: number; body: any }>,
+  taskId: string,
+  wanted: string,
+  timeoutMs = 8000
+) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const result = await request(`/api/tasks/${taskId}`);
+    if (result.body?.task?.status === wanted) return result.body.task;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`Timed out waiting for task ${taskId} to reach ${wanted}`);
+}

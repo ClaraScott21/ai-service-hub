@@ -1,0 +1,70 @@
+import dotenv from "dotenv";
+import path from "path";
+import { CHAIN_CONFIG } from "../../shared/types";
+
+dotenv.config({ path: path.resolve(__dirname, "../.env") });
+
+export const BACKEND_ROOT = path.resolve(__dirname, "..");
+export const GENERATED_ROOT = path.resolve(BACKEND_ROOT, "generated");
+export const DATA_ROOT = path.resolve(BACKEND_ROOT, "data");
+export const SHARED_ABI_PATH = path.resolve(BACKEND_ROOT, "../shared/abi/AgentTrustEscrow.json");
+
+export function getPort(): number {
+  return Number(process.env.PORT || 3001);
+}
+
+export function getFrontendOrigin(): string {
+  return process.env.FRONTEND_ORIGIN || "http://localhost:5173";
+}
+
+export function getPublicBaseUrl(): string {
+  return (process.env.PUBLIC_BASE_URL || `http://localhost:${getPort()}`).replace(/\/$/, "");
+}
+
+export function getRpcUrl(): string {
+  return process.env.ARBITRUM_SEPOLIA_RPC_URL || CHAIN_CONFIG.rpcUrl;
+}
+
+export function getEscrowAddressFromEnv(): string | undefined {
+  const value = process.env.ESCROW_ADDRESS?.trim();
+  return value ? value : undefined;
+}
+
+export function getClaudeApiKey(): string | undefined {
+  const value = process.env.CLAUDE_API_KEY?.trim();
+  return value ? value : undefined;
+}
+
+export function getGrokApiKey(): string | undefined {
+  const value = process.env.GROK_API_KEY?.trim();
+  return value ? value : undefined;
+}
+
+export function getClaudeModel(): string {
+  return process.env.CLAUDE_MODEL?.trim() || "claude-sonnet-4-5";
+}
+
+export function getGrokModel(): string {
+  return process.env.GROK_MODEL?.trim() || "grok-3";
+}
+
+export function getLlmProvider(): "claude" | "grok" | null {
+  const explicit = process.env.LLM_PROVIDER?.trim().toLowerCase();
+  if (explicit === "claude" || explicit === "grok") {
+    return explicit;
+  }
+  if (getClaudeApiKey()) return "claude";
+  if (getGrokApiKey()) return "grok";
+  return null;
+}
+
+export function getPinataJwt(): string | undefined {
+  const value = process.env.PINATA_JWT?.trim();
+  return value ? value : undefined;
+}
+
+export function getAgentPrivateKey(): `0x${string}` | undefined {
+  const value = process.env.AGENT_PRIVATE_KEY?.trim();
+  if (!value) return undefined;
+  return (value.startsWith("0x") ? value : `0x${value}`) as `0x${string}`;
+}
