@@ -3,6 +3,7 @@ import { EscrowTaskStatus } from "@shared/types";
 import { DeveloperLayout } from "./DeveloperLayout";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { EvidenceForm } from "../components/EvidenceForm";
+import { RegisterAgent } from "./RegisterAgent";
 import { useAgentJobs } from "./useAgentJobs";
 import { useWallet } from "../hooks/useWallet";
 import { hasDispute, klerosCaseUrl, rulingText } from "../lib/escrowTask";
@@ -180,7 +181,10 @@ export function DeveloperPortal() {
           Your wallet is on another network. Switch to Arbitrum Sepolia to continue.
         </p>
       ) : (
-        <Jobs key={wallet.address} agent={wallet.address} />
+        <div key={wallet.address} className="space-y-10">
+          <Jobs agent={wallet.address} />
+          <RegisterAgent wallet={wallet.address} />
+        </div>
       )}
     </DeveloperLayout>
   );
