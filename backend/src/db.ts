@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { BACKEND_ROOT } from "./config";
 
@@ -42,6 +42,7 @@ export async function sql<T = Record<string, unknown>>(
 }
 
 async function startLocal(): Promise<PGlite> {
+  const { PGlite } = await import("@electric-sql/pglite");
   const db = new PGlite(process.env.NODE_ENV === "production" ? undefined : path.join(BACKEND_ROOT, ".pglite"));
   try {
     await db.exec("create table if not exists schema_migrations (name text primary key)");
