@@ -16,6 +16,7 @@ import {
   type Address,
   type OnChainTask,
 } from "../../../shared/types";
+import bundledEscrowArtifact from "../../../shared/abi/AgentTrustEscrow.json";
 import {
   getAgentPrivateKey,
   getEscrowAddressFromEnv,
@@ -106,17 +107,7 @@ export function setChainVerifierForTests(verifier: ChainVerifier | null): void {
   overrideVerifier = verifier;
 }
 
-export function loadEscrowArtifact(): EscrowArtifact {
-  if (!fs.existsSync(SHARED_ABI_PATH)) {
-    throw new HttpError(
-      503,
-      "ESCROW_ABI_MISSING",
-      "shared/abi/AgentTrustEscrow.json is missing. Member 1 must deploy and write the ABI first."
-    );
-  }
-
-  const parsed = JSON.parse(fs.readFileSync(SHARED_ABI_PATH, "utf8")) as unknown;
-
+function parseEscrowArtifact(parsed: unknown): EscrowArtifact {
   if (Array.isArray(parsed)) {
     return { abi: parsed as Abi };
   }
@@ -128,6 +119,17 @@ export function loadEscrowArtifact(): EscrowArtifact {
     abi: artifact.abi,
     address: artifact.address as Address | undefined,
   };
+}
+
+export function loadEscrowArtifact(): EscrowArtifact {
+  // Hosted/serverless deploys often omit the shared ABI file from disk.
+  // Prefer a local file when present so a redeploy can override without a rebuild.
+  if (fs.existsSync(SHARED_ABI_PATH)) {
+    const parsed = JSON.parse(fs.readFileSync(SHARED_ABI_PATH, "utf8")) as unknown;
+    return parseEscrowArtifact(parsed);
+  }
+
+  return parseEscrowArtifact(bundledEscrowArtifact);
 }
 
 function publicClient() {

@@ -15,5 +15,5 @@
       "@shared/*": ["../shared/*"]
     }
   },
-  "include": ["src/**/*", "tests/**/*", "../shared/types.ts"]
+  "include": ["src/**/*", "tests/**/*", "../shared/types.ts", "../shared/abi/AgentTrustEscrow.json"]
 }
