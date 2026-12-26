@@ -128,22 +128,27 @@ export function QueryState({
   );
 }
 
-/** Says when per-agent numbers can be incomplete. */
-export function MatchNote({ data }: { data: DeveloperData }) {
-  if (data.isLinking) {
+/** Says when jobs of the wallet's agents are still loading, or could not load. */
+export function JobsNote({ data }: { data: DeveloperData }) {
+  if (data.agentJobsError) {
+    return (
+      <ErrorMessage>
+        {`Could not load all jobs of your agents, so some can be missing. ${paymentErrorText(data.agentJobsError)}`}
+      </ErrorMessage>
+    );
+  }
+  if (data.isLoadingAgentJobs || data.isLoadingRecords) {
     return (
       <p className="text-xs text-slate-400" role="status">
-        Matching jobs to agents…
+        Loading agent details…
       </p>
     );
   }
-  if (data.unmatchedCount === 0) return null;
-  const count = data.unmatchedCount;
+  const unknown = data.jobs.filter((job) => !job.agents).length;
+  if (unknown === 0) return null;
   return (
     <p className="text-xs text-slate-400">
-      {count === 1 ? "1 job in the escrow has" : `${count} jobs in the escrow have`} no agent
-      details in this backend, so per-agent numbers may be incomplete.
-      {data.linkError ? ` ${data.linkError.message}` : ""}
+      {unknown === 1 ? "1 job has" : `${unknown} jobs have`} no agent details in this backend.
     </p>
   );
 }

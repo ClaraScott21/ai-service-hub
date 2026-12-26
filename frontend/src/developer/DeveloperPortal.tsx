@@ -13,7 +13,7 @@ import { useHashRoute } from "./useHashRoute";
 
 function Dashboard({ wallet }: { wallet: Address }) {
   const { tab, detail } = useHashRoute();
-  const data = useDeveloperData(wallet);
+  const data = useDeveloperData(wallet, tab === "agents" ? detail : "");
 
   return (
     <DeveloperLayout activeTab={tab}>

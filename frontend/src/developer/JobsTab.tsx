@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { EscrowTaskStatus } from "@shared/types";
 import { JobsTable } from "./JobsTable";
-import { Empty, MatchNote, PageHeader, QueryState, STATUS_TEXT } from "./ui";
+import { Empty, JobsNote, PageHeader, QueryState, STATUS_TEXT } from "./ui";
 import type { DeveloperData } from "./useDeveloperData";
 
 const STATUSES = [
@@ -71,12 +71,12 @@ export function JobsTab({ data }: { data: DeveloperData }) {
           <Empty>
             {data.jobs.length
               ? "No jobs match these filters."
-              : data.isLinking
+              : data.isLoadingAgentJobs
                 ? "Looking for jobs…"
                 : "No jobs yet."}
           </Empty>
         )}
-        <MatchNote data={data} />
+        <JobsNote data={data} />
       </QueryState>
     </>
   );

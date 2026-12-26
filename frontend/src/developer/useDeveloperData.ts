@@ -1,7 +1,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useConfig, type Config } from "wagmi";
 import { multicall, readContract } from "wagmi/actions";
-import type { Address, AgentProfile, Hex, TaskRecord } from "@shared/types";
+import type { Address, AgentJobSummary, AgentProfile, Hex, TaskRecord } from "@shared/types";
 import { CHAIN_CONFIG, EscrowTaskStatus } from "@shared/types";
 import { api, ApiRequestError } from "../api/client";
 import { ESCROW_ABI, ESCROW_ADDRESS } from "../config/escrow";
@@ -13,7 +13,7 @@ import {
   type EscrowTask,
   type RawEscrowTask,
 } from "../lib/escrowTask";
-import { listAgents } from "./api";
+import { listAgentJobs, listAgents } from "./api";
 
 export const AGENTS_KEY = "developerAgents";
 
@@ -65,6 +65,11 @@ function backendTaskId(task: EscrowTask): string | undefined {
   return task.metadataUri.match(/\/preview\/(task_[a-zA-Z0-9-]+)\/?$/)?.[1];
 }
 
+/** The same job in the backend and in the escrow. Both IDs must match. */
+function isSameJob(job: AgentJobSummary, task: EscrowTask): boolean {
+  return job.onChainTaskId === task.id && job.taskId === backendTaskId(task);
+}
+
 /** The backend record, or null if this backend does not have it or it is for another job. */
 async function readRecord(task: EscrowTask): Promise<TaskRecord | null> {
   const id = backendTaskId(task);
@@ -72,27 +77,35 @@ async function readRecord(task: EscrowTask): Promise<TaskRecord | null> {
   try {
     const record = (await api.getTask(id)).task;
     // Anyone can write any link into the escrow, so the record must point back to this job.
-    const isSameJob =
-      record.onChainTaskId === task.id && sameAddress(record.escrowAddress, ESCROW_ADDRESS);
-    return isSameJob ? record : null;
+    return record.onChainTaskId === task.id && sameAddress(record.escrowAddress, ESCROW_ADDRESS)
+      ? record
+      : null;
   } catch (error) {
     if (error instanceof ApiRequestError && error.code === "TASK_NOT_FOUND") return null;
     throw error;
   }
 }
 
-function jobAgents(record: TaskRecord, listed: AgentProfile[]): JobAgent[] {
-  const agents = new Map<string, JobAgent>();
-  for (const { assignedAgent: id, priceUsdc } of record.subtasks) {
-    // The quote counts each agent once, even with two subtasks.
-    if (agents.has(id)) continue;
-    agents.set(id, { id, priceUsdc, name: listed.find((agent) => agent.id === id)?.name ?? id });
+/** Agents in a job. The jobs endpoint gives the price for the agents that we asked about. */
+function jobAgents(
+  record: TaskRecord | null | undefined,
+  prices: Map<string, string>,
+  listed: AgentProfile[]
+): JobAgent[] | null {
+  if (!record && prices.size === 0) return null;
+  const all = new Map(prices);
+  for (const { assignedAgent: id, priceUsdc } of record?.subtasks ?? []) {
+    if (!all.has(id)) all.set(id, priceUsdc);
   }
-  return [...agents.values()];
+  return [...all].map(([id, priceUsdc]) => ({
+    id,
+    priceUsdc,
+    name: listed.find((agent) => agent.id === id)?.name ?? id,
+  }));
 }
 
 /** Jobs and agents for one wallet, from the escrow and the backend. */
-export function useDeveloperData(wallet: Address) {
+export function useDeveloperData(wallet: Address, openAgentId: string) {
   const config = useConfig();
   const tasks = useQuery({
     queryKey: ["escrowTasks"],
@@ -100,7 +113,6 @@ export function useDeveloperData(wallet: Address) {
     refetchInterval: 15_000,
     retry: 1,
   });
-  const agentList = useQuery({ queryKey: [AGENTS_KEY], queryFn: listAgents, retry: 1 });
   const transactions = useQuery({
     queryKey: ["escrowTransactions", tasks.data?.map((task) => task.status).join()],
     enabled: !!tasks.data,
@@ -110,25 +122,49 @@ export function useDeveloperData(wallet: Address) {
         (await readEscrowEvents(config)).map((event) => [String(event.args.taskId), event.txHash])
       ),
   });
+
+  const agentList = useQuery({ queryKey: [AGENTS_KEY], queryFn: listAgents, retry: 1 });
+  const listed = agentList.data ?? [];
+  const developerAgents = listed.filter((agent) => !!agent.endpointUrl);
+  const myAgents = developerAgents.filter((agent) => sameAddress(agent.walletAddress, wallet));
+  const isMine = (id: string) => myAgents.some((agent) => agent.id === id);
+
+  const askedIds = developerAgents
+    .map((agent) => agent.id)
+    .filter((id) => isMine(id) || id === openAgentId);
+  const agentJobs = useQueries({
+    queries: askedIds.map((id) => ({
+      queryKey: ["agentJobs", id],
+      queryFn: () => listAgentJobs(id),
+      refetchInterval: 30_000,
+      retry: 1,
+    })),
+  });
+
+  const priced = (tasks.data ?? []).map((task) => {
+    const prices = new Map<string, string>();
+    agentJobs.forEach((query, index) => {
+      const job = query.data?.find((item) => isSameJob(item, task));
+      if (job) prices.set(askedIds[index], job.priceUsdc);
+    });
+    return { task, prices, isPaidToWallet: sameAddress(task.agent, wallet) };
+  });
+  const relevant = priced.filter(({ prices, isPaidToWallet }) => isPaidToWallet || prices.size > 0);
+
   const records = useQueries({
-    queries: (tasks.data ?? []).map((task) => ({
+    queries: relevant.map(({ task }) => ({
       queryKey: ["jobRecord", task.id, task.status],
       queryFn: () => readRecord(task),
       staleTime: 60_000,
       retry: 1,
     })),
   });
-
-  const listed = agentList.data ?? [];
-  const myAgents = listed.filter(
-    (agent) => !!agent.endpointUrl && sameAddress(agent.walletAddress, wallet)
-  );
-  const all = (tasks.data ?? []).map((task, index): Job => {
+  const allJobs = relevant.map(({ task, prices, isPaidToWallet }, index): Job => {
     const record = records[index]?.data;
     return {
       task,
-      isPaidToWallet: sameAddress(task.agent, wallet),
-      agents: record ? jobAgents(record, listed) : null,
+      isPaidToWallet,
+      agents: jobAgents(record, prices, listed),
       description: record?.description,
       txHash:
         transactions.data?.get(task.id) ??
@@ -143,18 +179,22 @@ export function useDeveloperData(wallet: Address) {
     tasks,
     agentList,
     myAgents,
-    /** Every job in the escrow. */
-    allJobs: all,
+    /** The jobs request for one agent, and its jobs with the escrow's own status. */
+    forAgent: (id: string) => {
+      const query = agentJobs[askedIds.indexOf(id)];
+      const jobs = allJobs.filter(({ task }) =>
+        query?.data?.some((item) => isSameJob(item, task))
+      );
+      return { query, jobs, missingCount: (query?.data?.length ?? 0) - jobs.length };
+    },
     /** Jobs that pay this wallet, and jobs that used one of its agents. */
-    jobs: all.filter(
-      (job) =>
-        job.isPaidToWallet ||
-        job.agents?.some((agent) => myAgents.some((mine) => mine.id === agent.id))
+    jobs: allJobs.filter(
+      (job) => job.isPaidToWallet || job.agents?.some((agent) => isMine(agent.id))
     ),
-    isLinking: records.some((record) => record.isPending),
-    /** Jobs in the whole escrow that could not be matched to agents. */
-    unmatchedCount: records.filter((record) => !record.isPending && !record.data).length,
-    linkError: records.find((record) => record.error)?.error ?? null,
+    isLoadingAgentJobs: agentList.isPending || agentJobs.some((query) => query.isPending),
+    agentJobsError:
+      agentList.error ?? agentJobs.find((query) => query.error)?.error ?? null,
+    isLoadingRecords: records.some((record) => record.isPending),
   };
 }
 

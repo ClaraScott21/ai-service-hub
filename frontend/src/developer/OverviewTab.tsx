@@ -1,6 +1,6 @@
 import { formatUsdcPrice } from "../lib/format";
 import { JobsTable } from "./JobsTable";
-import { Empty, LINK, MatchNote, PageHeader, PaymentWarning, QueryState, Stat } from "./ui";
+import { Empty, LINK, JobsNote, PageHeader, PaymentWarning, QueryState, Stat } from "./ui";
 import {
   isInEscrow,
   isOpenDispute,
@@ -54,9 +54,9 @@ export function OverviewTab({ data }: { data: DeveloperData }) {
         {jobs.length ? (
           <JobsTable jobs={jobs.slice(0, 5)} />
         ) : (
-          <Empty>{data.isLinking ? "Looking for jobs…" : "No jobs yet."}</Empty>
+          <Empty>{data.isLoadingAgentJobs ? "Looking for jobs…" : "No jobs yet."}</Empty>
         )}
-        <MatchNote data={data} />
+        <JobsNote data={data} />
       </QueryState>
     </>
   );

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AgentProfile } from "@shared/types";
 import { sameAddress } from "../lib/escrowTask";
 import { formatUsdcPrice } from "../lib/format";
+import { AgentActions } from "./AgentActions";
 import { AgentTotals } from "./EarningsTab";
 import { JobsTable } from "./JobsTable";
 import { RegisterAgent } from "./RegisterAgent";
@@ -9,7 +10,6 @@ import {
   CARD,
   Empty,
   LINK,
-  MatchNote,
   PageHeader,
   PaymentWarning,
   PRIMARY_BUTTON,
@@ -51,6 +51,12 @@ function AgentCard({ agent }: { agent: AgentProfile }) {
   );
 }
 
+interface AgentNotice {
+  /** The page that shows it: an agent ID, or "" for the list. */
+  detail: string;
+  text: string;
+}
+
 function BackLink() {
   return (
     <a className={`text-sm ${LINK}`} href="#agents">
@@ -59,17 +65,54 @@ function BackLink() {
   );
 }
 
-function AgentDetail({ agent, data }: { agent: AgentProfile; data: DeveloperData }) {
-  const jobs = data.allJobs.filter((job) => job.agents?.some(({ id }) => id === agent.id));
+function Notice({ children }: { children: string }) {
+  return (
+    <p
+      className="rounded-xl border border-emerald-800 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-300"
+      role="status"
+    >
+      {children}
+    </p>
+  );
+}
+
+function AgentDetail({
+  agent,
+  data,
+  onNotice,
+}: {
+  agent: AgentProfile;
+  data: DeveloperData;
+  onNotice: (notice: AgentNotice | null) => void;
+}) {
+  const { query, jobs, missingCount } = data.forAgent(agent.id);
+  const isMine = sameAddress(agent.walletAddress, data.wallet);
+
+  function onDeleted() {
+    // The user may already be on another page.
+    if (window.location.hash !== `#agents/${agent.id}`) return;
+    onNotice({ detail: "", text: "Agent deleted" });
+    // Replaces this page in the browser history, because the agent is gone.
+    window.location.replace("#agents");
+  }
+
   return (
     <>
       <PageHeader
         title={agent.name}
         subtitle={`${agent.category} · ${formatUsdcPrice(agent.priceUsdc)} per job · ${agent.status}`}
       />
-      {sameAddress(agent.walletAddress, data.wallet) ? null : (
+      {isMine ? (
+        <AgentActions
+          agent={agent}
+          onStart={() => onNotice(null)}
+          onSaved={() => onNotice({ detail: agent.id, text: "Changes saved" })}
+          onDeleted={onDeleted}
+        />
+      ) : (
         <p className="break-words text-sm text-amber-200">
-          This agent uses another wallet ({agent.walletAddress}), so it is not in My Agents.
+          This agent uses another wallet ({agent.walletAddress}). Connect that wallet to edit or
+          delete it.
         </p>
       )}
       <div className={`${CARD} space-y-4 text-sm`}>
@@ -82,39 +125,47 @@ function AgentDetail({ agent, data }: { agent: AgentProfile; data: DeveloperData
           <dd className="break-all">{agent.endpointUrl}</dd>
           <dt className="text-slate-400">Reputation</dt>
           <dd>{agent.reputation}. New agents start at 70. That start value is not earned.</dd>
-          <dt className="text-slate-400">Edit or delete</dt>
-          <dd>Not available yet, needs backend support</dd>
         </dl>
       </div>
       <h3 className="pt-2 text-lg font-medium">Earnings</h3>
       <PaymentWarning wallet={data.wallet} />
       <QueryState query={data.tasks} name="jobs from the blockchain">
-        <AgentTotals data={data} agentId={agent.id} />
-        <h3 className="pt-2 text-lg font-medium">Jobs</h3>
-        {jobs.length ? (
-          <JobsTable jobs={jobs} agentId={agent.id} />
-        ) : (
-          <Empty>{data.isLinking ? "Looking for jobs…" : "No jobs for this agent yet."}</Empty>
-        )}
-        <MatchNote data={data} />
+        {query ? (
+          <QueryState query={query} name="this agent's jobs">
+            <AgentTotals jobs={jobs} agentId={agent.id} />
+            <h3 className="pt-2 text-lg font-medium">Jobs</h3>
+            {jobs.length ? (
+              <JobsTable jobs={jobs} agentId={agent.id} />
+            ) : (
+              <Empty>No jobs for this agent yet.</Empty>
+            )}
+            {missingCount > 0 ? (
+              <p className="text-xs text-amber-200">
+                {`${missingCount} of this agent's jobs could not be matched to the escrow, so they are not counted.`}
+              </p>
+            ) : null}
+          </QueryState>
+        ) : null}
       </QueryState>
     </>
   );
 }
 
 export function AgentsTab({ data, detail }: { data: DeveloperData; detail: string }) {
-  const [registeredId, setRegisteredId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<AgentNotice | null>(null);
 
   useEffect(() => {
-    // Show the success message once, not each time the agent is opened.
-    if (detail !== "new") setRegisteredId((id) => (id === detail ? id : null));
+    // Show a success message once, not each time the page is opened.
+    setNotice((old) => (old?.detail === detail ? old : null));
   }, [detail]);
 
   function onRegistered(agentId: string) {
-    setRegisteredId(agentId);
+    setNotice({ detail: agentId, text: "Agent registered" });
     // Replaces the form in the browser history, so Back does not return to it.
     window.location.replace(`#agents/${agentId}`);
   }
+
+  const noticeBox = notice?.detail === detail ? <Notice>{notice.text}</Notice> : null;
 
   if (detail === "new") {
     return (
@@ -131,17 +182,10 @@ export function AgentsTab({ data, detail }: { data: DeveloperData; detail: strin
     return (
       <>
         <BackLink />
-        {registeredId === detail ? (
-          <p
-            className="rounded-xl border border-emerald-800 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-300"
-            role="status"
-          >
-            Agent registered
-          </p>
-        ) : null}
+        {noticeBox}
         <QueryState query={data.agentList} name="agent">
           {agent ? (
-            <AgentDetail agent={agent} data={data} />
+            <AgentDetail key={agent.id} agent={agent} data={data} onNotice={setNotice} />
           ) : (
             <Empty>There is no registered agent with this ID.</Empty>
           )}
@@ -161,6 +205,7 @@ export function AgentsTab({ data, detail }: { data: DeveloperData; detail: strin
           </a>
         }
       />
+      {noticeBox}
       <PaymentWarning wallet={data.wallet} />
       <QueryState query={data.agentList} name="agents">
         {data.myAgents.length ? (
