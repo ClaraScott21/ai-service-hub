@@ -13,7 +13,7 @@ import {
 } from "../../../shared/types";
 import { DATA_ROOT, getMaxDeveloperAgents } from "../config";
 import { HttpError } from "../errors";
-import { persistDeveloperAgentsSnapshot } from "../persist";
+import { deleteDeveloperAgentRecord, persistDeveloperAgentsSnapshot } from "../persist";
 import { assertSafeEndpointUrl } from "../services/externalAgent";
 import { DEVELOPER_STARTER_REPUTATION, reputationStore } from "../store/reputation";
 import { requireUsdcAmount } from "../validation";
@@ -277,6 +277,52 @@ export async function parseRegisterAgentRequest(body: unknown): Promise<Register
   return parsed;
 }
 
+const EDITABLE_AGENT_FIELDS = [
+  "name",
+  "description",
+  "category",
+  "capabilities",
+  "priceUsdc",
+  "walletAddress",
+  "endpointUrl",
+] as const;
+
+export interface UpdateDeveloperAgentFields {
+  name?: string;
+  description?: string;
+  category?: AgentCategory;
+  capabilities?: string[];
+  priceUsdc?: string;
+  walletAddress?: Address;
+  endpointUrl?: string;
+}
+
+export async function parseUpdateAgentRequest(body: unknown): Promise<UpdateDeveloperAgentFields> {
+  if (!body || typeof body !== "object") {
+    throw new HttpError(400, "INVALID_REQUEST", "JSON body is required");
+  }
+  const input = body as Record<string, unknown>;
+  const patch: UpdateDeveloperAgentFields = {};
+
+  if (input.name !== undefined) patch.name = requireBoundedString(input.name, "name", 2, 80);
+  if (input.description !== undefined) {
+    patch.description = requireBoundedString(input.description, "description", 5, 500);
+  }
+  if (input.category !== undefined) patch.category = parseCategory(input.category);
+  if (input.capabilities !== undefined) patch.capabilities = parseCapabilities(input.capabilities);
+  if (input.priceUsdc !== undefined) patch.priceUsdc = requireUsdcAmount(input.priceUsdc, "priceUsdc");
+  if (input.walletAddress !== undefined) patch.walletAddress = parseWalletAddress(input.walletAddress);
+  if (input.endpointUrl !== undefined) {
+    patch.endpointUrl = requireBoundedString(input.endpointUrl, "endpointUrl", 8, 2048);
+    await assertSafeEndpointUrl(patch.endpointUrl);
+  }
+
+  if (!EDITABLE_AGENT_FIELDS.some((field) => patch[field] !== undefined)) {
+    throw new HttpError(400, "INVALID_REQUEST", "At least one editable agent field is required");
+  }
+  return patch;
+}
+
 function slugify(name: string): string {
   const slug = name
     .toLowerCase()
@@ -321,6 +367,52 @@ export async function registerDeveloperAgent(body: unknown): Promise<ListedAgent
   reputationStore.set(id, DEVELOPER_STARTER_REPUTATION);
   persistDeveloperAgents();
   return toListedAgent(record.profile, record.endpointUrl);
+}
+
+function requireMutableDeveloperAgent(id: string): RegisteredDeveloperAgent {
+  if (isPreRegisteredAgentId(id)) {
+    throw new HttpError(403, "BUILTIN_AGENT_IMMUTABLE", "Built-in agents cannot be edited or deleted");
+  }
+  const record = developerAgents.get(id);
+  if (!record) {
+    throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
+  }
+  return record;
+}
+
+export function getMutableDeveloperAgent(id: string): RegisteredDeveloperAgent {
+  if (!getAgentById(id) && !isPreRegisteredAgentId(id)) {
+    throw new HttpError(404, "AGENT_NOT_FOUND", "Agent not found");
+  }
+  return requireMutableDeveloperAgent(id);
+}
+
+export async function updateDeveloperAgent(id: string, body: unknown): Promise<ListedAgent> {
+  const current = requireMutableDeveloperAgent(id);
+  const patch = await parseUpdateAgentRequest(body);
+  const next: RegisteredDeveloperAgent = {
+    profile: {
+      ...current.profile,
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
+      ...(patch.category !== undefined ? { category: patch.category } : {}),
+      ...(patch.capabilities !== undefined ? { capabilities: patch.capabilities } : {}),
+      ...(patch.priceUsdc !== undefined ? { priceUsdc: patch.priceUsdc } : {}),
+      ...(patch.walletAddress !== undefined ? { walletAddress: patch.walletAddress } : {}),
+    },
+    endpointUrl: patch.endpointUrl ?? current.endpointUrl,
+  };
+  developerAgents.set(id, next);
+  persistDeveloperAgents();
+  return toListedAgent(next.profile, next.endpointUrl);
+}
+
+export function deleteDeveloperAgent(id: string): void {
+  requireMutableDeveloperAgent(id);
+  developerAgents.delete(id);
+  busy.delete(id);
+  persistDeveloperAgents();
+  deleteDeveloperAgentRecord(id);
 }
 
 export function resetDeveloperAgentsForTests(): void {
