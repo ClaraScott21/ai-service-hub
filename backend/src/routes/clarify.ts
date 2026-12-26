@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { asyncHandler, HttpError } from "../errors";
-import { planRateLimit } from "../middleware/planRateLimit";
+import { clarifyRateLimit } from "../middleware/planRateLimit";
 import { llmClient } from "../services/llm";
 
 export const MAX_CLARIFY_QUESTIONS = 3;
@@ -235,7 +235,7 @@ export const clarifyRouter = Router();
 
 clarifyRouter.post(
   "/tasks/clarify",
-  planRateLimit,
+  clarifyRateLimit,
   asyncHandler(async (req, res) => {
     const request = parseClarifyRequest(req.body);
     const result = await clarifyTask(request);

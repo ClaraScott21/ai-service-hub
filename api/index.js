@@ -220,6 +220,18 @@ function getPlanRateLimitDailyMax() {
   const parsed = Number(process.env.PLAN_RATE_LIMIT_DAILY_MAX);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 200;
 }
+function getClarifyRateLimitMax() {
+  const parsed = Number(process.env.CLARIFY_RATE_LIMIT_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 6;
+}
+function getClarifyRateLimitGlobalMax() {
+  const parsed = Number(process.env.CLARIFY_RATE_LIMIT_GLOBAL_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 20;
+}
+function getClarifyRateLimitDailyMax() {
+  const parsed = Number(process.env.CLARIFY_RATE_LIMIT_DAILY_MAX);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 80;
+}
 function getExternalAgentTimeoutMs() {
   const parsed = Number(process.env.EXTERNAL_AGENT_TIMEOUT_MS);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 12e4;
@@ -1761,6 +1773,27 @@ function reject(res, retryAfterSec, max, windowMs, message) {
     )
   );
 }
+function clarifyRateLimit(req, res, next) {
+  const windowMs = getPlanRateLimitWindowMs();
+  const now = Date.now();
+  const perIp = hit(`clarify:${clientKey2(req)}`, getClarifyRateLimitMax(), windowMs, now);
+  if (perIp.limited) {
+    reject(res, perIp.retryAfterSec, getClarifyRateLimitMax(), windowMs, "Too many clarify requests.");
+    return;
+  }
+  const global = hit("clarify:global", getClarifyRateLimitGlobalMax(), windowMs, now);
+  if (global.limited) {
+    reject(res, global.retryAfterSec, getClarifyRateLimitGlobalMax(), windowMs, "Too many clarify requests.");
+    return;
+  }
+  const dailyWindowMs = 24 * 60 * 60 * 1e3;
+  const daily = hit("clarify:daily", getClarifyRateLimitDailyMax(), dailyWindowMs, now);
+  if (daily.limited) {
+    reject(res, daily.retryAfterSec, getClarifyRateLimitDailyMax(), dailyWindowMs, "Too many clarify requests today.");
+    return;
+  }
+  next();
+}
 function planRateLimit(req, res, next) {
   const windowMs = getPlanRateLimitWindowMs();
   const now = Date.now();
@@ -2133,7 +2166,7 @@ async function clarifyTask(input) {
 var clarifyRouter = (0, import_express2.Router)();
 clarifyRouter.post(
   "/tasks/clarify",
-  planRateLimit,
+  clarifyRateLimit,
   asyncHandler(async (req, res) => {
     const request = parseClarifyRequest(req.body);
     const result = await clarifyTask(request);
