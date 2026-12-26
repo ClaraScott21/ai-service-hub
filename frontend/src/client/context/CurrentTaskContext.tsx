@@ -1,7 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from "react";
-import { saveTaskAccessToken } from "../../lib/taskAccess";
-
-const STORAGE_KEY = "agenttrust.currentTaskId";
+import { useAccount } from "wagmi";
+import { readCurrentTaskId, writeCurrentTaskId } from "../lib/currentTaskStorage";
 
 interface CurrentTask {
   /** Backend task ID, or null when no task has been planned yet. */
@@ -15,32 +14,24 @@ interface CurrentTask {
 
 const CurrentTaskContext = createContext<CurrentTask | null>(null);
 
-function readStoredTaskId(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-/** Shares one task ID with all four pages and keeps it after a page refresh. */
+/** Shares the connected wallet's task ID with all pages and keeps it after a page refresh. */
 export function CurrentTaskProvider({ children }: { children: ReactNode }) {
-  const [taskId, setTaskIdState] = useState(readStoredTaskId);
+  const { address } = useAccount();
+  const wallet = address?.toLowerCase();
+  // IDs set since the page loaded. Keeps working when storage is blocked.
+  const [changed, setChanged] = useState<Record<string, string | null>>({});
   const [confirmedPlan, setConfirmedPlan] = useState<string | null>(null);
 
-  const setTaskId = useCallback((next: string | null) => {
-    setTaskIdState(next);
-    try {
-      if (next) localStorage.setItem(STORAGE_KEY, next);
-      else {
-        const previous = localStorage.getItem(STORAGE_KEY);
-        localStorage.removeItem(STORAGE_KEY);
-        if (previous) saveTaskAccessToken(previous, null);
-      }
-    } catch {
-      // Storage can be blocked. The ID still works until the page is refreshed.
-    }
-  }, []);
+  const taskId = !wallet ? null : wallet in changed ? changed[wallet] : readCurrentTaskId(wallet);
+
+  const setTaskId = useCallback(
+    (next: string | null) => {
+      if (!wallet) return;
+      writeCurrentTaskId(wallet, next);
+      setChanged((current) => ({ ...current, [wallet]: next }));
+    },
+    [wallet]
+  );
 
   const value = useMemo(
     () => ({ taskId, setTaskId, confirmedPlan, setConfirmedPlan }),
