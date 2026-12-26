@@ -2,11 +2,14 @@ import dotenv from "dotenv";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { fileURLToPath } from "url";
 import { CHAIN_CONFIG } from "../../shared/types";
 
-dotenv.config({ path: path.resolve(__dirname, "../.env") });
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 
-export const BACKEND_ROOT = path.resolve(__dirname, "..");
+dotenv.config({ path: path.resolve(MODULE_DIR, "../.env") });
+
+export const BACKEND_ROOT = path.resolve(MODULE_DIR, "..");
 
 function resolveWritableRoot(preferred: string, tmpName: string): string {
   try {
