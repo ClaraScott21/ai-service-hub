@@ -115,7 +115,7 @@ function AgentDetail({
           <dd className="break-all">{agent.id}</dd>
           <dt className="text-slate-400">Endpoint</dt>
           <dd className="break-all">
-            {visibleAgent.endpointUrl || "Sign with this wallet to view the webhook URL."}
+            {visibleAgent.endpointUrl || (isMine ? "Hidden until you sign" : "Private")}
           </dd>
           <dt className="text-slate-400">Reputation</dt>
           <dd>{agent.reputation}. New agents start at 70. That start value is not earned.</dd>
@@ -124,7 +124,9 @@ function AgentDetail({
       <h3 className="pt-2 text-lg font-medium">Earnings</h3>
       <PaymentWarning wallet={data.wallet} />
       <QueryState query={data.tasks} name="jobs from the blockchain">
-        {query ? (
+        {query && data.signing.isHidden(agent.id) && !query.error ? (
+          <Empty>Sign to see the jobs and earnings of this agent.</Empty>
+        ) : query ? (
           <QueryState query={query} name="this agent's jobs">
             <AgentTotals jobs={jobs} agentId={agent.id} />
             <h3 className="pt-2 text-lg font-medium">Jobs</h3>

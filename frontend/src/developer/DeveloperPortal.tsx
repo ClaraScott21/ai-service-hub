@@ -8,16 +8,22 @@ import { EarningsTab } from "./EarningsTab";
 import { JobDetails } from "./JobDetails";
 import { JobsTab } from "./JobsTab";
 import { OverviewTab } from "./OverviewTab";
-import { Empty } from "./ui";
+import { Empty, SignPrompt } from "./ui";
 import { useDeveloperData } from "./useDeveloperData";
 import { useHashRoute } from "./useHashRoute";
 
 function Dashboard({ wallet }: { wallet: Address }) {
   const { tab, detail } = useHashRoute();
-  const data = useDeveloperData(wallet, tab === "agents" ? detail : "");
+  const data = useDeveloperData(wallet);
+  // The page of one agent needs only that agent's signature. The register form needs none.
+  const agentDetail = tab === "agents" ? detail : "";
+  const agentIds = data.myAgents
+    .map((agent) => agent.id)
+    .filter((id) => !agentDetail || id === agentDetail);
 
   return (
     <DeveloperLayout activeTab={tab}>
+      <SignPrompt data={data} agentIds={agentIds} />
       {tab === "overview" ? <OverviewTab data={data} /> : null}
       {tab === "agents" ? <AgentsTab data={data} detail={detail} /> : null}
       {tab === "jobs" ? (

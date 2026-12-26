@@ -63,6 +63,7 @@ export function AgentForm({
   error,
   walletHint,
   walletNote,
+  urlNote,
   onSubmit,
   onCancel,
 }: {
@@ -75,6 +76,7 @@ export function AgentForm({
   walletHint?: string;
   /** Shown when the wallet address is changed. */
   walletNote?: string;
+  urlNote?: string;
   /** Gets all fields, and only the fields that differ from the initial values. */
   onSubmit: (
     fields: Omit<RegisterAgentRequest, "signature" | "timestamp">,
@@ -210,6 +212,7 @@ export function AgentForm({
             A public https:// URL, or http://localhost only for local development. It must answer
             our verify_webhook request with success. Do not put keys or passwords in it.
           </span>
+          {urlNote ? <span className="mt-1 block text-xs text-amber-300">{urlNote}</span> : null}
         </label>
         <div className="flex flex-wrap gap-3">
           <button className={PRIMARY_BUTTON} type="submit">

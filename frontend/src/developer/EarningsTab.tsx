@@ -40,7 +40,8 @@ function AgentRow({ agent, data }: { agent: AgentProfile; data: DeveloperData })
   const { paid, inEscrow } = totals(jobs, agent.id);
   let text = `${paid} in paid jobs · ${inEscrow} in escrow jobs`;
   if (!query?.data) {
-    text = query?.error ? `Could not load. ${paymentErrorText(query.error)}` : "Loading…";
+    if (query?.error) text = `Could not load. ${paymentErrorText(query.error)}`;
+    else text = data.signing.isHidden(agent.id) ? "Hidden until you sign" : "Loading…";
   }
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm">

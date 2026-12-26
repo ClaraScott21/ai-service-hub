@@ -15,7 +15,7 @@ import { paymentErrorText } from "../lib/payment";
 import { AgentForm, agentFormValues } from "./AgentForm";
 import { deleteAgent, updateAgent } from "./api";
 import { SECONDARY_BUTTON } from "./ui";
-import { AGENTS_KEY } from "./useDeveloperData";
+import { AGENTS_KEY, PRIVATE_AGENT_KEY } from "./useDeveloperData";
 
 const CHANGE_KEY = ["changeAgent"];
 
@@ -57,6 +57,8 @@ export function AgentActions({
       updateAgent(agent.id, { ...changed, ...(await authorize("update")) }),
     onSuccess: (result) => {
       updateList((agents) => agents.map((item) => (item.id === agent.id ? result.agent : item)));
+      // The answer to the owner has the new webhook URL.
+      queryClient.setQueryData<AgentProfile>([PRIVATE_AGENT_KEY, agent.id], result.agent);
       setMode("view");
       onSaved();
     },
@@ -92,6 +94,11 @@ export function AgentActions({
         pendingLabel="Check your wallet…"
         isPending={save.isPending}
         error={formProblem ?? (save.error ? paymentErrorText(save.error) : undefined)}
+        urlNote={
+          agent.endpointUrl
+            ? undefined
+            : "The current URL is hidden until you sign. Leave this empty to keep it."
+        }
         walletNote="After you save, only the new wallet can edit or delete this agent."
         onCancel={() => open("view")}
         onSubmit={(_, changed) => {

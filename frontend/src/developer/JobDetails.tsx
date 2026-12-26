@@ -263,8 +263,7 @@ function Details({ job, isLoading }: { job: Job; isLoading: boolean }) {
 
 export function JobDetails({ data, jobId }: { data: DeveloperData; jobId: string }) {
   const job = data.jobs.find((item) => item.task.id === jobId);
-  // After an error, for example a rejected signature, the agent jobs never finish loading.
-  const isLoading = (data.isLoadingAgentJobs && !data.agentJobsError) || data.isLoadingRecords;
+  const isLoading = data.isLoadingAgentJobs || data.isLoadingRecords;
   return (
     <>
       <a className={`text-sm ${LINK}`} href="#jobs">
@@ -280,7 +279,11 @@ export function JobDetails({ data, jobId }: { data: DeveloperData; jobId: string
             {`Could not load the jobs of your agents, so this job cannot be shown. ${paymentErrorText(data.agentJobsError)}`}
           </ErrorMessage>
         ) : (
-          <Empty>This wallet has no job with this ID.</Empty>
+          <Empty>
+            {data.isWaitingForSignature
+              ? "No public job with this ID for this wallet. Sign to look in the jobs of your agents."
+              : "This wallet has no job with this ID."}
+          </Empty>
         )}
       </QueryState>
     </>

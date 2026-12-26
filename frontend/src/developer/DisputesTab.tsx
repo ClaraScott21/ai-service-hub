@@ -4,7 +4,16 @@ import { EvidenceForm } from "../components/EvidenceForm";
 import { Badge } from "../components/ui";
 import { klerosCaseUrl, rulingText, sameAddress } from "../lib/escrowTask";
 import { formatUsdcPrice } from "../lib/format";
-import { CARD, Empty, LINK, JobsNote, PageHeader, QueryState, SECONDARY_BUTTON } from "./ui";
+import {
+  CARD,
+  Empty,
+  emptyText,
+  LINK,
+  JobsNote,
+  PageHeader,
+  QueryState,
+  SECONDARY_BUTTON,
+} from "./ui";
 import { isDisputed, isOpenDispute, type DeveloperData, type Job } from "./useDeveloperData";
 
 function DisputeCard({ job, wallet }: { job: Job; wallet: Address }) {
@@ -71,7 +80,7 @@ export function DisputesTab({ data }: { data: DeveloperData }) {
             ))}
           </ul>
         ) : (
-          <Empty>{data.isLoadingAgentJobs ? "Looking for disputes…" : "No disputes."}</Empty>
+          <Empty>{emptyText(data, "disputes")}</Empty>
         )}
         <JobsNote data={data} />
       </QueryState>

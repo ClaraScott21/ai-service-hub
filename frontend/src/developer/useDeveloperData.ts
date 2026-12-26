@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAccount, useConfig, type Config } from "wagmi";
 import { multicall, readContract, signMessage } from "wagmi/actions";
 import type {
@@ -29,6 +29,10 @@ function isDeveloperAgent(agent: AgentProfile): boolean {
 }
 
 export const AGENTS_KEY = "developerAgents";
+export const PRIVATE_AGENT_KEY = "privateAgent";
+const SIGN_KEY = ["signPrivateView"];
+/** The backend accepts a signature for 5 minutes. This leaves time for the request. */
+const SIGNATURE_LIFETIME_MS = 4.5 * 60 * 1000;
 
 const escrow = {
   chainId: CHAIN_CONFIG.chainId,
@@ -127,8 +131,9 @@ function jobAgents(
 }
 
 /** Jobs and agents for one wallet, from the escrow and the backend. */
-export function useDeveloperData(wallet: Address, _openAgentId: string) {
+export function useDeveloperData(wallet: Address) {
   const config = useConfig();
+  const queryClient = useQueryClient();
   const { status: walletStatus } = useAccount();
   const tasks = useQuery({
     queryKey: ["escrowTasks"],
@@ -153,43 +158,61 @@ export function useDeveloperData(wallet: Address, _openAgentId: string) {
   const isMine = (id: string) => myAgents.some((agent) => agent.id === id);
 
   const askedIds = myAgents.map((agent) => agent.id);
-  const ownerAuth = useQuery({
-    queryKey: ["ownerAgentAuth", wallet, askedIds.join(",")],
-    // After a page refresh, the wallet cannot sign until it has connected again.
-    enabled: askedIds.length > 0 && walletStatus === "connected",
-    staleTime: 4 * 60 * 1000,
+  // Only holds signatures that the user already gave. It never asks for one.
+  const authKey = ["ownerAgentAuth", wallet];
+  const { data: auth } = useQuery<Record<string, AgentAuthHeaders>>({
+    queryKey: authKey,
+    queryFn: () => ({}),
+    initialData: {},
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  const isSigned = (id: string) =>
+    !!auth[id] && Date.now() - auth[id].timestamp < SIGNATURE_LIFETIME_MS;
+
+  /** Opens MetaMask, so call it only from a click. One free signature for each agent. */
+  const signing = useMutation({
+    mutationKey: SIGN_KEY,
+    networkMode: "always",
     retry: false,
-    queryFn: async () => {
-      const signed: Record<string, AgentAuthHeaders> = {};
-      for (const id of askedIds) {
+    mutationFn: async (ids: string[]) => {
+      // A rejected signature throws, so the next request does not open.
+      for (const id of ids) {
         const timestamp = Date.now();
         const signature = await signMessage(config, {
           account: wallet,
           message: buildAgentAuthMessage("view", id, timestamp),
         });
-        signed[id] = { signature, timestamp };
+        queryClient.setQueryData<Record<string, AgentAuthHeaders>>(authKey, (old) => ({
+          ...old,
+          [id]: { signature, timestamp },
+        }));
       }
-      return signed;
     },
   });
+
+  // These send a saved signature to the backend. They stop when it is too old, and keep their data.
   const privateAgents = useQueries({
     queries: askedIds.map((id) => ({
-      queryKey: ["privateAgent", id, ownerAuth.data?.[id]?.timestamp ?? 0],
-      enabled: !!ownerAuth.data?.[id],
-      queryFn: () => getPrivateAgent(id, ownerAuth.data![id]),
+      queryKey: [PRIVATE_AGENT_KEY, id],
+      enabled: isSigned(id),
+      queryFn: () => getPrivateAgent(id, auth[id]),
       staleTime: 60_000,
       retry: 1,
     })),
   });
   const agentJobs = useQueries({
     queries: askedIds.map((id) => ({
-      queryKey: ["agentJobs", id, ownerAuth.data?.[id]?.timestamp ?? 0],
-      enabled: !!ownerAuth.data?.[id],
-      queryFn: () => listAgentJobs(id, ownerAuth.data![id]),
+      queryKey: ["agentJobs", id],
+      enabled: isSigned(id),
+      queryFn: () => listAgentJobs(id, auth[id]),
       refetchInterval: 30_000,
       retry: 1,
     })),
   });
+  /** True when this agent's private data was never loaded and needs a signature first. */
+  const isHidden = (id: string) => !isSigned(id) && !agentJobs[askedIds.indexOf(id)]?.data;
 
   const priced = (tasks.data ?? []).map((task) => {
     const prices = new Map<string, string>();
@@ -233,10 +256,23 @@ export function useDeveloperData(wallet: Address, _openAgentId: string) {
     tasks,
     agentList,
     myAgents: myAgents.map((agent) => {
-      const index = askedIds.indexOf(agent.id);
-      return privateAgents[index]?.data ?? agent;
+      const endpointUrl = privateAgents[askedIds.indexOf(agent.id)]?.data?.endpointUrl;
+      return endpointUrl ? { ...agent, endpointUrl } : agent;
     }),
-    ownerAuth,
+    signing: {
+      isPending: signing.isPending,
+      error: signing.error,
+      /** After a page refresh, the wallet cannot sign until it has connected again. */
+      isWalletReady: walletStatus === "connected",
+      isSigned,
+      isHidden,
+      sign: (ids: string[]) => {
+        // Reads the live count, so a fast double click cannot open MetaMask twice.
+        if (queryClient.isMutating({ mutationKey: SIGN_KEY }) === 0) signing.mutate(ids);
+      },
+    },
+    /** True when some jobs can be missing because the user has not signed. */
+    isWaitingForSignature: askedIds.some(isHidden),
     /** The jobs request for one agent, and its jobs with the escrow's own status. */
     forAgent: (id: string) => {
       const query = agentJobs[askedIds.indexOf(id)];
@@ -250,12 +286,10 @@ export function useDeveloperData(wallet: Address, _openAgentId: string) {
       (job) => job.isPaidToWallet || job.agents?.some((agent) => isMine(agent.id))
     ),
     isLoadingAgentJobs:
-      agentList.isPending ||
-      // Without agents there is nothing to sign, so that request never starts.
-      (askedIds.length > 0 && ownerAuth.isPending) ||
-      agentJobs.some((query) => query.isPending),
+      // isLoading, not isPending: a request that waits for a signature is not loading.
+      agentList.isPending || agentJobs.some((query) => query.isLoading),
     agentJobsError:
-      agentList.error ?? ownerAuth.error ?? agentJobs.find((query) => query.error)?.error ?? null,
+      agentList.error ?? agentJobs.find((query) => query.error)?.error ?? null,
     isLoadingRecords: records.some((record) => record.isPending),
   };
 }

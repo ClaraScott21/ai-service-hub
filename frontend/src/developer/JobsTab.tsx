@@ -2,7 +2,7 @@ import { useState } from "react";
 import { EscrowTaskStatus } from "@shared/types";
 import { JobsTable } from "./JobsTable";
 import { FIELD } from "../components/ui";
-import { Empty, JobsNote, PageHeader, QueryState, STATUS_TEXT } from "./ui";
+import { Empty, emptyText, JobsNote, PageHeader, QueryState, STATUS_TEXT } from "./ui";
 import type { DeveloperData } from "./useDeveloperData";
 
 const STATUSES = [
@@ -70,9 +70,7 @@ export function JobsTab({ data }: { data: DeveloperData }) {
           <Empty>
             {data.jobs.length
               ? "No jobs match these filters."
-              : data.isLoadingAgentJobs
-                ? "Looking for jobs…"
-                : "No jobs yet."}
+              : emptyText(data, "jobs")}
           </Empty>
         )}
         <JobsNote data={data} />

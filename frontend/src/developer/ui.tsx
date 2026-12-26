@@ -11,6 +11,7 @@ import {
   Loading,
   Notice,
   PageHeader,
+  PRIMARY_BUTTON,
   SECONDARY_BUTTON,
   type Tone,
 } from "../components/ui";
@@ -104,6 +105,52 @@ export function QueryState({
   );
 }
 
+/** The only place that asks for the "view" signature. Nothing is signed before the click. */
+export function SignPrompt({ data, agentIds }: { data: DeveloperData; agentIds: string[] }) {
+  const { signing } = data;
+  const unsigned = agentIds.filter((id) => !signing.isSigned(id));
+  if (unsigned.length === 0 && !signing.isPending) return null;
+  const isUpdate = !unsigned.some(signing.isHidden);
+  return (
+    <div className={`${CARD} space-y-3`}>
+      <p className="text-sm text-slate-300">
+        {isUpdate
+          ? "Your signature is older than 5 minutes, so the private details below are not updated any more."
+          : "Jobs of your agents and their webhook URLs are private. Sign to prove that this wallet owns the agents."}{" "}
+        {unsigned.length > 1
+          ? `MetaMask asks ${unsigned.length} times, once for each agent. It is free.`
+          : "MetaMask asks one time. It is free."}
+      </p>
+      <button
+        type="button"
+        className={isUpdate ? SECONDARY_BUTTON : PRIMARY_BUTTON}
+        disabled={signing.isPending || !signing.isWalletReady}
+        onClick={() => signing.sign(unsigned)}
+      >
+        {signing.isPending
+          ? "Check your wallet…"
+          : isUpdate
+            ? "Sign again to update"
+            : "Sign to view private details"}
+      </button>
+      {signing.error ? (
+        <ErrorMessage>
+          {`Not signed. ${paymentErrorText(signing.error)} Click the button to try again.`}
+        </ErrorMessage>
+      ) : null}
+    </div>
+  );
+}
+
+/** Text for an empty list. It never says "none" when some jobs are still hidden. */
+export function emptyText(data: DeveloperData, name: "jobs" | "disputes"): string {
+  if (data.isLoadingAgentJobs) return `Looking for ${name}…`;
+  if (data.isWaitingForSignature) {
+    return `No public ${name} for this wallet. Sign to look for ${name} of your agents.`;
+  }
+  return name === "jobs" ? "No jobs yet." : "No disputes.";
+}
+
 /** Says when jobs of the wallet's agents are still loading, or could not load. */
 export function JobsNote({ data }: { data: DeveloperData }) {
   if (data.agentJobsError) {
@@ -115,6 +162,13 @@ export function JobsNote({ data }: { data: DeveloperData }) {
   }
   if (data.isLoadingAgentJobs || data.isLoadingRecords) {
     return <Loading>Loading agent details…</Loading>;
+  }
+  if (data.isWaitingForSignature) {
+    return (
+      <p className="text-xs text-slate-400">
+        Jobs that only used your agents are not shown or counted until you sign.
+      </p>
+    );
   }
   const unknown = data.jobs.filter((job) => !job.agents).length;
   if (unknown === 0) return null;

@@ -43,8 +43,8 @@ export function RegisterAgent({ wallet }: { wallet: Address }) {
         <Notice tone="success" role="status">
           <p className="font-medium">Webhook verification passed. {agent.name} is now listed.</p>
           <p className="mt-1">
-            Your webhook gave the right answer to verify_webhook. MetaMask can ask for one more free
-            signature to show this agent's private details.
+            Your webhook gave the right answer to verify_webhook. To see this agent's
+            private details later, use the "Sign to view private details" button.
           </p>
         </Notice>
         <div className="flex flex-wrap gap-3">
