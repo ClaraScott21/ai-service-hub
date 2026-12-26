@@ -54,7 +54,7 @@ describe("POST /api/tasks/plan", () => {
 
     assert.equal(result.status, 201);
     assert.equal(result.body.task.status, "awaiting_funding");
-    assert.equal(result.body.task.quotedPriceUsdc, "6000000");
+    assert.equal(result.body.task.quotedPriceUsdc, "60000");
     assert.deepEqual(result.body.task.selectedAgents.sort(), [
       "backend_agent",
       "design_agent",
@@ -129,7 +129,7 @@ describe("POST /api/tasks/plan", () => {
       body: JSON.stringify(await signedPlanBody({
         clientWallet: CLIENT,
         description: "Build a shoe store",
-        budgetUsdc: "1000000",
+        budgetUsdc: "10000",
         acceptanceCriteria: "Working cart.",
       }))
     });

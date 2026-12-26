@@ -23,6 +23,7 @@ import { markTaskReleased, syncTaskFromChain } from "../services/sync";
 import { reputationStore } from "../store/reputation";
 import { taskStore } from "../store/memory";
 import {
+  jsonObject,
   requireAddress,
   requireString,
   requireTaskId,
@@ -55,7 +56,7 @@ tasksRouter.post(
   planRateLimit,
   asyncHandler(async (req, res) => {
     const request = parsePlanRequest(req.body);
-    const body = req.body as Record<string, unknown>;
+    const body = jsonObject(req.body);
     await verifyClientPlanSignature({
       clientWallet: request.clientWallet,
       signature: body.signature,
@@ -77,7 +78,7 @@ tasksRouter.post(
     const task = getTaskOrThrow(taskId);
     requireTaskAccess(req, taskId);
 
-    const body = req.body as Partial<ConfirmFundedRequest>;
+    const body = jsonObject(req.body) as Partial<ConfirmFundedRequest>;
     const payload: ConfirmFundedRequest = {
       txHash: requireTxHash(body.txHash, "txHash"),
       escrowAddress: requireAddress(body.escrowAddress, "escrowAddress"),
@@ -178,7 +179,7 @@ tasksRouter.post(
       throw new HttpError(409, "NOT_FUNDED", "Task is missing escrow funding data");
     }
 
-    const body = req.body as Partial<ApproveTaskRequest>;
+    const body = jsonObject(req.body) as Partial<ApproveTaskRequest>;
     const txHash = requireTxHash(body.txHash, "txHash");
 
     try {
@@ -218,7 +219,7 @@ tasksRouter.post(
       throw new HttpError(409, "NOT_FUNDED", "Task is missing escrow funding data");
     }
 
-    const body = req.body as Partial<DisputeTaskRequest>;
+    const body = jsonObject(req.body) as Partial<DisputeTaskRequest>;
     const payload: DisputeTaskRequest = {
       txHash: requireTxHash(body.txHash, "txHash"),
       evidenceUri: requireString(body.evidenceUri, "evidenceUri"),
@@ -283,7 +284,11 @@ tasksRouter.post(
   asyncHandler(async (req, res) => {
     const taskId = requireTaskId(req.params.id);
     requireTaskAccess(req, taskId);
-    const task = getTaskOrThrow(taskId);
+    let task = await syncTaskFromChain(getTaskOrThrow(taskId));
+    if (task.status === TaskStatus.Released || task.status === TaskStatus.Refunded) {
+      res.json({ task });
+      return;
+    }
     if (task.status !== TaskStatus.Disputed) {
       throw new HttpError(409, "INVALID_STATUS", "Only disputed tasks can record a ruling");
     }
@@ -291,7 +296,7 @@ tasksRouter.post(
       throw new HttpError(409, "NOT_FUNDED", "Task is missing escrow funding data");
     }
 
-    const body = req.body as Partial<RulingTaskRequest>;
+    const body = jsonObject(req.body) as Partial<RulingTaskRequest>;
     const payload: RulingTaskRequest = {
       txHash: requireTxHash(body.txHash, "txHash"),
       disputeId: requireString(body.disputeId, "disputeId"),

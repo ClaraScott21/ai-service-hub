@@ -2,7 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { TaskStatus } from "@shared/types";
 import { api, ApiRequestError } from "../../api/client";
 
-const LIVE_STATUSES = [TaskStatus.Funded, TaskStatus.Running, TaskStatus.Submitted];
+const LIVE_STATUSES = [
+  TaskStatus.Funded,
+  TaskStatus.Running,
+  TaskStatus.Submitted,
+  TaskStatus.Disputed,
+];
 
 export const taskQueryKey = (taskId: string | null) => ["task", taskId] as const;
 

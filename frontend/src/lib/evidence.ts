@@ -22,6 +22,15 @@ export interface EvidenceInput {
   fileURI: string;
 }
 
+/** Turns an https:// or ipfs:// evidence URI into a browser-openable HTTPS link. */
+export function evidenceHref(uri: string): string | null {
+  const link = uri.trim();
+  if (link.startsWith("https://")) return link;
+  if (!link.startsWith("ipfs://")) return null;
+  const path = link.slice("ipfs://".length).replace(/^ipfs\//, "");
+  return path ? `https://ipfs.io/ipfs/${path}` : null;
+}
+
 /** Returns a problem to show, or null when other people could open the link. */
 export function evidenceLinkProblem(link: string): string | null {
   const help = "Enter a full link that starts with https:// or ipfs://";

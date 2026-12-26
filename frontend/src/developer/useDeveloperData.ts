@@ -4,6 +4,7 @@ import { multicall, readContract, signMessage } from "wagmi/actions";
 import type { Address, AgentJobSummary, AgentProfile, Hex, TaskRecord } from "@shared/types";
 import { buildAgentAuthMessage, CHAIN_CONFIG, EscrowTaskStatus } from "@shared/types";
 import { api, ApiRequestError } from "../api/client";
+import { readTaskAccessToken } from "../lib/taskAccess";
 import { ESCROW_ABI, ESCROW_ADDRESS } from "../config/escrow";
 import {
   hasDispute,
@@ -78,6 +79,9 @@ function isSameJob(job: AgentJobSummary, task: EscrowTask): boolean {
 async function readRecord(task: EscrowTask): Promise<TaskRecord | null> {
   const id = backendTaskId(task);
   if (!id) return null;
+  // GET /api/tasks/:id needs the client's access token. Skip the call when this
+  // browser never planned the task, so the developer portal does not spam 404s.
+  if (!readTaskAccessToken(id)) return null;
   try {
     const record = (await api.getTask(id)).task;
     // Anyone can write any link into the escrow, so the record must point back to this job.
