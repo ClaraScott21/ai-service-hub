@@ -210,7 +210,7 @@ export function ClarifyQuestionsPanel({
               return (
                 <span
                   key={question.id}
-                  className="max-w-full break-words rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-300"
+                  className="max-w-full break-words rounded-2xl border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-300"
                   title={value}
                 >
                   Q{index + 1}: {value}
