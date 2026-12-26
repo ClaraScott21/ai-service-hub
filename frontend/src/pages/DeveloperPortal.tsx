@@ -1,10 +1,11 @@
 import type { Address, OnChainTask } from "@shared/types";
-import { CHAIN_CONFIG, DisputeRuling, EscrowTaskStatus } from "@shared/types";
+import { EscrowTaskStatus } from "@shared/types";
 import { DeveloperLayout } from "../components/DeveloperLayout";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { EvidenceForm } from "../components/EvidenceForm";
 import { useAgentJobs } from "../hooks/useAgentJobs";
 import { useWallet } from "../hooks/useWallet";
+import { hasDispute, klerosCaseUrl, rulingText } from "../lib/escrowTask";
 import { formatUsdcPrice } from "../lib/format";
 import { paymentErrorText } from "../lib/payment";
 
@@ -15,12 +16,6 @@ const STATUS_TEXT: Record<EscrowTaskStatus, string> = {
   [EscrowTaskStatus.Disputed]: "Disputed",
   [EscrowTaskStatus.Released]: "Released (paid to you)",
   [EscrowTaskStatus.Refunded]: "Refunded to client",
-};
-
-const RULING_TEXT: Record<number, string> = {
-  [DisputeRuling.AgentWins]: "Agent wins",
-  [DisputeRuling.ClientWins]: "Client wins",
-  [DisputeRuling.RefuseToArbitrate]: "Jurors refused to decide. The client was refunded.",
 };
 
 const IN_ESCROW = [
@@ -54,7 +49,7 @@ function DisputeItem({ job, agent }: { job: OnChainTask; agent: Address }) {
         </span>
         <a
           className="text-violet-300 underline"
-          href={`${CHAIN_CONFIG.klerosCourtUrl}/cases/${job.disputeId}`}
+          href={klerosCaseUrl(job.disputeId)}
           target="_blank"
           rel="noreferrer"
         >
@@ -64,7 +59,7 @@ function DisputeItem({ job, agent }: { job: OnChainTask; agent: Address }) {
       <p className="text-sm text-slate-300">
         {isOpen
           ? "Waiting for the Kleros ruling."
-          : `Ruling: ${RULING_TEXT[job.ruling] ?? `Unknown (${job.ruling})`}`}
+          : `Ruling: ${rulingText(job.ruling)}`}
       </p>
       {isOpen ? <EvidenceForm taskId={job.id} sender={agent} /> : null}
     </li>
@@ -102,8 +97,7 @@ function Jobs({ agent }: { agent: Address }) {
     jobs.filter((job) => statuses.includes(job.status));
   const paid = withStatus(EscrowTaskStatus.Released);
   const refunded = withStatus(EscrowTaskStatus.Refunded);
-  // disputedBy is only set by raiseDispute, so it also finds disputes that are ruled.
-  const disputes = jobs.filter((job) => BigInt(job.disputedBy) !== 0n);
+  const disputes = jobs.filter(hasDispute);
 
   return (
     <div className="space-y-10">

@@ -1,10 +1,9 @@
-import { parseAbi, parseEventLogs, WaitForTransactionReceiptTimeoutError } from "viem";
+import { parseAbi, parseEventLogs } from "viem";
 import type { Config } from "wagmi";
-import { getPublicClient, simulateContract, writeContract } from "wagmi/actions";
 import type { Address, Hex, OnChainTask } from "@shared/types";
 import { CHAIN_CONFIG, EscrowTaskStatus } from "@shared/types";
 import { ESCROW_ABI, ESCROW_ADDRESS } from "../config/escrow";
-import { freshFees } from "./fees";
+import { arbitrumClient, sendTx } from "./sendTx";
 
 /**
  * Checked against the deployed Kleros EvidenceModule. The function is nonpayable.
@@ -71,15 +70,11 @@ export async function submitEvidence(
   input: EvidenceInput,
   onSent: (hash: Hex) => void
 ): Promise<Hex> {
-  const chainId = CHAIN_CONFIG.chainId;
-  const client = getPublicClient(config, { chainId });
-  if (!client) throw new Error("No connection to Arbitrum Sepolia.");
-
   const problem = evidenceProblem(input);
   if (problem) throw new Error(problem);
 
   // The module accepts evidence from anyone for any ID, so check the task here.
-  const task = (await client.readContract({
+  const task = (await arbitrumClient(config).readContract({
     address: ESCROW_ADDRESS,
     abi: ESCROW_ABI,
     functionName: "getTask",
@@ -93,31 +88,17 @@ export async function submitEvidence(
   }
 
   const evidence = evidenceJson(input);
-  const call = {
-    chainId,
-    account: sender,
-    address: CHAIN_CONFIG.kleros.evidenceModule,
-    abi: EVIDENCE_MODULE_ABI,
-    functionName: "submitEvidence",
-    args: [BigInt(onChainTaskId), evidence],
-  } as const;
-  // Finds contract errors before the wallet opens.
-  await simulateContract(config, call);
-  const hash = await writeContract(config, { ...call, ...(await freshFees(client)) });
-  onSent(hash);
-
-  let receipt;
-  try {
-    receipt = await client.waitForTransactionReceipt({ hash, timeout: 90_000 });
-  } catch (error) {
-    if (!(error instanceof WaitForTransactionReceiptTimeoutError)) throw error;
-    throw new Error("The network has not confirmed this yet. Check the link before you try again.");
-  }
-  // The wallet may have replaced the transaction, for example to speed it up.
-  onSent(receipt.transactionHash);
-  if (receipt.status !== "success") {
-    throw new Error("The transaction failed on-chain. The evidence was not saved.");
-  }
+  const receipt = await sendTx(
+    config,
+    {
+      account: sender,
+      address: CHAIN_CONFIG.kleros.evidenceModule,
+      abi: EVIDENCE_MODULE_ABI,
+      functionName: "submitEvidence",
+      args: [BigInt(onChainTaskId), evidence],
+    },
+    onSent
+  );
   const isSaved = parseEventLogs({
     abi: EVIDENCE_MODULE_ABI,
     eventName: "Evidence",

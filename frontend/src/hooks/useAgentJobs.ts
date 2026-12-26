@@ -4,14 +4,7 @@ import { multicall, readContract } from "wagmi/actions";
 import type { Address, OnChainTask } from "@shared/types";
 import { CHAIN_CONFIG } from "@shared/types";
 import { ESCROW_ABI, ESCROW_ADDRESS } from "../config/escrow";
-
-/** The getTask struct as viem returns it. */
-type RawTask = Omit<OnChainTask, "id" | "amount" | "disputeId" | "ruling"> & {
-  id: bigint;
-  amount: bigint;
-  disputeId: bigint;
-  ruling: bigint;
-};
+import { toEscrowTask, type RawEscrowTask } from "../lib/escrowTask";
 
 const escrow = {
   chainId: CHAIN_CONFIG.chainId,
@@ -44,17 +37,11 @@ export function useAgentJobs(agent: Address | undefined) {
           functionName: "getTask",
           args: [BigInt(index + 1)],
         })),
-      })) as unknown as RawTask[];
+      })) as unknown as RawEscrowTask[];
 
       return tasks
         .filter((task) => task.agent.toLowerCase() === agent!.toLowerCase())
-        .map((task) => ({
-          ...task,
-          id: task.id.toString(),
-          amount: task.amount.toString(),
-          disputeId: task.disputeId.toString(),
-          ruling: Number(task.ruling),
-        }))
+        .map(toEscrowTask)
         .reverse();
     },
   });
