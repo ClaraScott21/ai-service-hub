@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { TaskStatus } from "@shared/types";
 import { api, ApiRequestError } from "../api/client";
 
 export const taskQueryKey = (taskId: string | null) => ["task", taskId] as const;
@@ -9,6 +10,11 @@ export function useTask(taskId: string | null) {
     queryKey: taskQueryKey(taskId),
     queryFn: async () => (await api.getTask(taskId!)).task,
     enabled: taskId !== null,
+    // Agents start after payment, so keep the shown status fresh while they work.
+    refetchInterval: ({ state }) =>
+      state.data?.status === TaskStatus.Funded || state.data?.status === TaskStatus.Running
+        ? 5_000
+        : false,
     retry: (count, error) =>
       count < 1 && !(error instanceof ApiRequestError && error.code === "TASK_NOT_FOUND"),
   });
